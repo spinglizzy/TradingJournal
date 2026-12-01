@@ -216,13 +216,13 @@ async function ensureActiveCycle(client, { userId, ticker, date, accountId }) {
  * actually HELD. Only needed once shares have exited; before that rollupLots()
  * over all lots is exact. Call BEFORE inserting the lot.
  */
-async function blendLot(client, cycleId, lotShares, strike) {
+async function blendLot(client, cycleId, lotShares, strike, fees = 0) {
   const { rows: [c] } = await client.query(
     'SELECT shares, avg_assigned_strike, shares_exited FROM wheel_cycles WHERE id = $1 FOR UPDATE', [cycleId])
   if (!c || Number(c.shares_exited) === 0) return
   const { avgAssignedStrike } = addLot(
     { shares: c.shares, avgAssignedStrike: c.avg_assigned_strike },
-    { shares: lotShares, assigned_strike: strike })
+    { shares: lotShares, assigned_strike: strike, fees })
   await client.query('UPDATE wheel_cycles SET avg_assigned_strike = $1 WHERE id = $2', [avgAssignedStrike, cycleId])
 }
 
@@ -1043,6 +1043,82 @@ router.post('/cycles/:id/sell-shares', async (req, res) => tx(res, async (client
       ? effectiveBasis({ shares: updated.shares, avgAssignedStrike: updated.avg_assigned_strike, netPremium: updated.net_premium })
       : null,
   }
+}))
+
+/**
+ * Manual share buys ("Add shares") on an assigned position.
+ *
+ * Each buy is its own `share_lots` row (source 'buy', no leg), so the cycle's
+ * gross basis is rebuilt from every lot by `recomputeCycle` and the buy can be
+ * edited or deleted later. Premium stays at the cycle level, so
+ * B = (Σ lot cost − net premium) / shares falls out of the existing engine.
+ *
+ * Edits and deletes are refused once shares have left the cycle: from then on
+ * the average is a running blend (see blendLot) and one lot can't be pulled out.
+ */
+function buyInput(body) {
+  const qty   = Math.round(Number(body.shares))
+  const price = Number(body.price)
+  if (!(qty > 0))   throw badRequest('Shares must be a whole number above zero')
+  if (!(price > 0)) throw badRequest('Price per share is required')
+  if (!body.date)   throw badRequest('Date is required')
+  return { qty, price, fees: feeAmount(body.fees, 'Commission'), date: body.date }
+}
+
+async function getOwnedBuyLot(client, lotId, userId) {
+  const { rows: [lot] } = await client.query(
+    'SELECT * FROM share_lots WHERE id = $1 AND user_id = $2 FOR UPDATE', [lotId, userId])
+  if (!lot) { const e = new Error('Lot not found'); e.status = 404; throw e }
+  if (lot.source !== 'buy') throw badRequest('Assignment lots are changed through their put leg, not here.')
+  const { rows: [cycle] } = await client.query('SELECT * FROM wheel_cycles WHERE id = $1', [lot.wheel_cycle_id])
+  if (!cycle || cycle.status !== 'active') throw badRequest('That cycle is closed — its lots are part of booked P&L.')
+  if (Number(cycle.shares_exited) > 0) {
+    throw badRequest('Shares have been sold or called away since this buy, so it can no longer be changed on its own.')
+  }
+  return { lot, cycle }
+}
+
+/** Refuse a change that would leave open covered calls with fewer shares than they cover. */
+async function assertStillCovered(client, cycle, sharesAfter) {
+  const covered = await coveredShares(client, cycle.id)
+  if (sharesAfter < covered) {
+    throw badRequest(`Open covered calls cover ${covered} shares — this would leave only ${sharesAfter}. Close or roll a call first.`)
+  }
+}
+
+router.post('/cycles/:id/buy-shares', async (req, res) => tx(res, async (client) => {
+  const { rows: [cycle] } = await client.query(
+    'SELECT * FROM wheel_cycles WHERE id = $1 AND user_id = $2', [req.params.id, req.userId])
+  if (!cycle) { const e = new Error('Cycle not found'); e.status = 404; throw e }
+  if (cycle.status !== 'active' || !(cycle.shares > 0)) {
+    throw badRequest('Add shares only to an active position that already holds assigned shares.')
+  }
+  const b = buyInput(req.body)
+
+  await blendLot(client, cycle.id, b.qty, b.price, b.fees)
+  const { rows: [lot] } = await client.query(`
+    INSERT INTO share_lots (wheel_cycle_id, ticker, shares, assigned_strike, assigned_at, fees, source, user_id)
+    VALUES ($1,$2,$3,$4,$5,$6,'buy',$7) RETURNING *
+  `, [cycle.id, cycle.ticker, b.qty, b.price, b.date, b.fees, req.userId])
+
+  return { lot, cycle: await recomputeCycle(client, cycle.id, { eventDate: b.date }) }
+}))
+
+router.put('/lots/:id', async (req, res) => tx(res, async (client) => {
+  const { lot, cycle } = await getOwnedBuyLot(client, req.params.id, req.userId)
+  const b = buyInput(req.body)
+  await assertStillCovered(client, cycle, cycle.shares - lot.shares + b.qty)
+  await client.query(
+    'UPDATE share_lots SET shares = $1, assigned_strike = $2, assigned_at = $3, fees = $4 WHERE id = $5',
+    [b.qty, b.price, b.date, b.fees, lot.id])
+  return { cycle: await recomputeCycle(client, cycle.id) }
+}))
+
+router.delete('/lots/:id', async (req, res) => tx(res, async (client) => {
+  const { lot, cycle } = await getOwnedBuyLot(client, req.params.id, req.userId)
+  await assertStillCovered(client, cycle, cycle.shares - lot.shares)
+  await client.query('DELETE FROM share_lots WHERE id = $1', [lot.id])
+  return { deleted: true, cycle: await recomputeCycle(client, cycle.id) }
 }))
 
 /** Delete a whole cycle and every leg attached to it. */

@@ -195,7 +195,15 @@ export function projectedBasis({ legs = [], netPremium }) {
 }
 
 /**
- * Share-weighted average of assignment strikes after adding a new lot.
+ * Share-weighted average COST after adding a new lot — the gross basis:
+ *
+ *   gross = Σ(qty × price + fees) / Σ qty
+ *
+ * An assignment lot is priced at its strike with no lot fees (the assignment
+ * commission lives on the put leg, inside net premium). A manual buy lot
+ * (`source = 'buy'`) carries its own order commission in `fees`, which lands
+ * here. `avgAssignedStrike` keeps its name for the column it caches, but once a
+ * buy lot exists it is an average cost, not a strike.
  * Returns the rolled-up { shares, avgAssignedStrike } for the cycle.
  */
 export function addLot({ shares, avgAssignedStrike }, lot) {
@@ -207,8 +215,15 @@ export function addLot({ shares, avgAssignedStrike }, lot) {
   const weightedBefore = heldBefore > 0 ? num(avgAssignedStrike) * heldBefore : 0
   return {
     shares: totalShares,
-    avgAssignedStrike: (weightedBefore + num(lot.assigned_strike) * lotShares) / totalShares,
+    avgAssignedStrike: (weightedBefore + num(lot.assigned_strike) * lotShares + num(lot.fees)) / totalShares,
   }
+}
+
+/** Covered-call capacity: whole contracts the shares support, and the odd shares left uncovered. */
+export function callCapacity(shares) {
+  const n = Math.max(0, Math.round(num(shares)))
+  const contracts = Math.floor(n / SHARES_PER_CONTRACT)
+  return { contracts, uncovered: n - contracts * SHARES_PER_CONTRACT }
 }
 
 /** Same rollup, computed from scratch over a list of lots. Used for audit/repair. */
@@ -367,8 +382,11 @@ export function describeCycle(cycle, legs = [], today) {
     ? projectedBasis({ legs, netPremium: cycle.net_premium })
     : null
 
+  const cap = callCapacity(cycle.shares)
   return {
     ...cycle,
+    cc_capacity: cap.contracts,
+    uncovered_shares: cap.uncovered,
     ticker_trail: tickerTrail(cycle, legs),
     basis,
     projected_basis,

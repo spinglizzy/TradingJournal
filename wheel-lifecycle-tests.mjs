@@ -64,7 +64,7 @@ const DEFAULTS = {
     strike: null, expiry: null, option_type: null, premium_already_logged: false,
     direct_pnl: null, entry_mode: null, status: null, strategy_tag: null,
   },
-  share_lots: {},
+  share_lots: { fees: 0, source: 'assignment' },
   strategies: {},
 }
 
@@ -241,6 +241,20 @@ function runStatement(sql, params) {
 
   if (s.startsWith('DELETE FROM trades WHERE id = $1')) {
     db.trades = db.trades.filter(t => t.id !== Number(p[0]))
+    return { rows: [] }
+  }
+
+  if (s === 'SELECT * FROM share_lots WHERE id = $1 AND user_id = $2 FOR UPDATE')
+    return { rows: db.share_lots.filter(l => l.id === Number(p[0]) && l.user_id === p[1]).map(clone) }
+
+  if (s.startsWith('UPDATE share_lots SET shares = $1')) {
+    const l = db.share_lots.find(x => x.id === Number(p[4]))
+    if (l) Object.assign(l, { shares: p[0], assigned_strike: p[1], assigned_at: p[2], fees: p[3] })
+    return { rows: [] }
+  }
+
+  if (s === 'DELETE FROM share_lots WHERE id = $1') {
+    db.share_lots = db.share_lots.filter(l => l.id !== Number(p[0]))
     return { rows: [] }
   }
 
@@ -785,6 +799,45 @@ await group('16. Cross-ticker guards leave the data unchanged', async () => {
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
+await group('17. Add shares: buy lots rebuild basis, can be edited/deleted, trims use average cost', async () => {
+  resetDb()
+  await sellLeg({ option_type: 'put', strike: 10, expiry: '2026-08-07', premium: 100, contracts: 1, date: '2026-08-01' })
+  await call('POST', `/legs/${openLeg().id}/assign`, { date: '2026-08-07' })
+  const id = activeCycle().id
+
+  const { lot } = await call('POST', `/cycles/${id}/buy-shares`, { shares: 50, price: 12, fees: 1, date: '2026-08-10' })
+  check('buy is its own lot row', [lot.source, lot.trade_id ?? null, db.share_lots.length], ['buy', null, 2])
+  check('shares 150', activeCycle().shares, 150)
+  check('gross basis includes the buy fee', activeCycle().avg_assigned_strike, 1601 / 150)
+  check('adjusted basis = (lot cost − premium) / shares', basisOf(activeCycle()), (1601 - 100) / 150)
+
+  const shown = describeCycle(activeCycle(), [])  // what GET /cycles hands the card and the strike calculator
+  check('capacity 1 contract, 50 uncovered', [shown.cc_capacity, shown.uncovered_shares], [1, 50])
+  check('basis the calculator receives', shown.basis, (1601 - 100) / 150)
+
+  await call('PUT', `/lots/${lot.id}`, { shares: 100, price: 11, fees: 0, date: '2026-08-10' })
+  check('edit rebuilds from lots', [activeCycle().shares, activeCycle().avg_assigned_strike], [200, 10.5])
+
+  await sellLeg({ option_type: 'call', strike: 12, expiry: '2026-08-21', premium: 40, contracts: 2, date: '2026-08-11' })
+  let msg = null
+  try { await call('DELETE', `/lots/${lot.id}`) } catch (err) { msg = err.message }
+  check('delete refused while calls cover the shares', /→ 400: .*cover 200/.test(String(msg)), true)
+  await call('POST', `/legs/${openLeg().id}/expire`, { date: '2026-08-21' })
+
+  await call('DELETE', `/lots/${lot.id}`)
+  check('delete restores the assignment-only basis', [activeCycle().shares, activeCycle().avg_assigned_strike], [100, 10])
+
+  const { lot: lot2 } = await call('POST', `/cycles/${id}/buy-shares`, { shares: 100, price: 14, date: '2026-08-22' })
+  await call('POST', `/cycles/${id}/sell-shares`, { price: 13, shares: 50, date: '2026-08-23' })
+  check('trim at average cost keeps avg $12', activeCycle().avg_assigned_strike, 12)
+  check('150 left', activeCycle().shares, 150)
+  msg = null
+  try { await call('PUT', `/lots/${lot2.id}`, { shares: 10, price: 14, date: '2026-08-22' }) } catch (err) { msg = err.message }
+  check('edit refused after shares have left', /→ 400: .*no longer be changed/.test(String(msg)), true)
+  const { cycle: after } = await call('POST', `/cycles/${id}/buy-shares`, { shares: 50, price: 8, date: '2026-08-24' })
+  check('buy after a trim blends with shares held', after.avg_assigned_strike, (150 * 12 + 50 * 8) / 200)
+})
+
 console.log(`\n${'─'.repeat(60)}`)
 console.log(`${passed} passed, ${failed} failed`)
 // Close the listener and let the event loop drain on its own. Calling

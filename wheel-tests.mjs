@@ -9,7 +9,7 @@
  */
 import {
   legNetPremium, sumLegPremium, cycleJournalPnl, bankedPremium, effectiveBasis, addLot, rollupLots,
-  bookShareExit, realizedPnl, isCycleFlat, sharesFor, anchorStrike, projectedBasis,
+  bookShareExit, realizedPnl, isCycleFlat, sharesFor, anchorStrike, projectedBasis, callCapacity,
 } from './server/lib/wheelEngine.js'
 import {
   analyseStrikes, crossover, impliedProb, safetyFlag, deadChain,
@@ -684,6 +684,24 @@ group('commissions — the service fee is PER CONTRACT, not per ticket', () => {
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
+group('Manual buy lots — gross basis carries lot fees, premium stays at cycle level', () => {
+  // SOFI: 100 assigned at $10, then buy 50 @ $12 + $1 commission.
+  const gross = rollupLots([
+    { shares: 100, assigned_strike: 10 },
+    { shares: 50, assigned_strike: 12, fees: 1 },
+  ])
+  check('total shares', gross.shares, 150)
+  check('gross = Σ(qty×price + fees) / shares', gross.avgAssignedStrike, (1000 + 600 + 1) / 150)
+  check('adjusted = (Σ lot cost − premium) / shares',
+    effectiveBasis({ shares: 150, avgAssignedStrike: gross.avgAssignedStrike, netPremium: 120 }), (1601 - 120) / 150)
+  check('capacity 150 sh → 1 contract, 50 uncovered', callCapacity(150), { contracts: 1, uncovered: 50 })
+  check('capacity 200 sh → 2 contracts, 0 uncovered', callCapacity(200), { contracts: 2, uncovered: 0 })
+  const trim = bookShareExit({ shares: 150, avgAssignedStrike: gross.avgAssignedStrike, netPremium: 120 },
+    { exitPrice: 12, sharesOut: 50, retainGain: true })
+  check('trim keeps average cost', trim.avgAssignedStrike, gross.avgAssignedStrike)
+  check('trim retains gain vs average cost', trim.retainedGain, 50 * (12 - gross.avgAssignedStrike))
+})
+
 console.log(`\n${'─'.repeat(60)}`)
 console.log(`${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

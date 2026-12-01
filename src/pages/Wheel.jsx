@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { format, startOfMonth, endOfMonth } from 'date-fns'
 import {
   Plus, Calculator, TriangleAlert, Info, Trash2, CircleDollarSign, ChevronRight, PackagePlus,
-  Receipt,
+  Receipt, Pencil,
 } from 'lucide-react'
 import { wheelApi } from '../api/wheel.js'
 import Modal from '../components/ui/Modal.jsx'
@@ -13,7 +13,7 @@ import { LEG_STATUS, legLabel } from '../components/wheel/constants.js'
 import StrikeCalculator from '../components/wheel/StrikeCalculator.jsx'
 import LegForm from '../components/wheel/LegForm.jsx'
 import SeedPositionForm from '../components/wheel/SeedPositionForm.jsx'
-import LegActions, { SellSharesModal } from '../components/wheel/LegActions.jsx'
+import LegActions, { SellSharesModal, BuySharesModal } from '../components/wheel/LegActions.jsx'
 import CommissionSettings from '../components/wheel/CommissionSettings.jsx'
 import { perContractTotal, round2 } from '../lib/commissions.js'
 import { useCommissions } from '../lib/useCommissions.js'
@@ -49,6 +49,8 @@ export default function Wheel() {
   const [legPrefill, setLegPrefill] = useState(null)
   const [calcCycle, setCalcCycle]   = useState(null)
   const [sellCycle, setSellCycle]   = useState(null)
+  const [buy, setBuy]               = useState(null) // { cycle, lot? } — lot set when editing
+  const [lotConfirm, setLotConfirm] = useState(null)
   const [confirm, setConfirm]       = useState(null)
 
   const load = useCallback(async () => {
@@ -170,6 +172,8 @@ export default function Wheel() {
           cycles={activeCycles}
           onCalc={setCalcCycle}
           onSell={setSellCycle}
+          onBuy={(cycle, lot) => setBuy({ cycle, lot })}
+          onDeleteLot={setLotConfirm}
           onRefresh={refresh}
           onLog={(prefill) => { setLegPrefill(prefill); setShowLogLeg(true) }}
           onDeleteCycle={(cycle) => setConfirm(cycle)}
@@ -241,6 +245,25 @@ export default function Wheel() {
         open={!!sellCycle} cycle={sellCycle}
         onClose={() => setSellCycle(null)}
         onDone={refresh}
+      />
+
+      <BuySharesModal
+        key={buy ? `${buy.cycle.id}-${buy.lot?.id ?? 'new'}` : 'none'}
+        open={!!buy} cycle={buy?.cycle} lot={buy?.lot}
+        onClose={() => setBuy(null)}
+        onDone={refresh}
+      />
+
+      <ConfirmDialog
+        isOpen={!!lotConfirm}
+        title="Delete this buy?"
+        message={`Removes the ${lotConfirm?.shares ?? ''}-share ${lotConfirm?.ticker ?? ''} buy from ${lotConfirm?.assigned_at ?? ''} and rebuilds the cost basis from the remaining lots.`}
+        confirmLabel="Delete buy"
+        onConfirm={async () => {
+          try { await wheelApi.deleteLot(lotConfirm.id); setLotConfirm(null); refresh() }
+          catch (err) { setError(err?.message || 'Failed to delete the buy'); setLotConfirm(null) }
+        }}
+        onCancel={() => setLotConfirm(null)}
       />
 
       <ConfirmDialog
@@ -359,7 +382,7 @@ function PositionCard({ cycle, onCalc }) {
 
       <div className="grid grid-cols-2 gap-y-2 text-sm">
         <Stat label="Shares" value={cycle.shares || '—'} />
-        <Stat label="Avg assigned" value={cycle.shares > 0 ? money(cycle.avg_assigned_strike) : '—'} />
+        <Stat label="Avg cost" value={cycle.shares > 0 ? money(cycle.avg_assigned_strike) : '—'} />
         <Stat label="Net premium" value={signed(cycle.net_premium)} />
         <BasisStat cycle={cycle} />
       </div>
@@ -515,7 +538,7 @@ function CalendarTab({ month, setMonth, legs, selectedDate, setSelectedDate, onR
 // ─────────────────────────────────────────────────────────────────────────────
 // Holdings
 // ─────────────────────────────────────────────────────────────────────────────
-function HoldingsTab({ cycles, onCalc, onSell, onRefresh, onLog, onDeleteCycle }) {
+function HoldingsTab({ cycles, onCalc, onSell, onBuy, onDeleteLot, onRefresh, onLog, onDeleteCycle }) {
   if (cycles.length === 0) {
     return (
       <div className="px-4 py-8 bg-gray-900 border border-gray-800 rounded-xl text-sm text-gray-500 text-center">
@@ -532,13 +555,19 @@ function HoldingsTab({ cycles, onCalc, onSell, onRefresh, onLog, onDeleteCycle }
             <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
               <TickerName cycle={cycle} className="text-lg font-bold text-white" />
               <Stat label="Shares" value={cycle.shares || '—'} />
-              <Stat label="Avg assigned strike" value={cycle.shares > 0 ? money(cycle.avg_assigned_strike) : '—'} />
+              <Stat label="Avg cost" value={cycle.shares > 0 ? money(cycle.avg_assigned_strike) : '—'} />
               <Stat label="Net premium" value={signed(cycle.net_premium)} />
               <Stat
                 label="Effective basis (B)"
                 value={cycle.basis == null ? 'not assigned' : money(cycle.basis)}
                 accent={cycle.basis != null}
               />
+              {cycle.shares > 0 && (
+                <Stat
+                  label="CC capacity"
+                  value={`${cycle.cc_capacity} contract${cycle.cc_capacity === 1 ? '' : 's'}${cycle.uncovered_shares ? ` · ${cycle.uncovered_shares} uncovered` : ''}`}
+                />
+              )}
             </div>
             <div className="flex flex-wrap gap-2">
               {cycle.shares > 0 && (
@@ -553,7 +582,7 @@ function HoldingsTab({ cycles, onCalc, onSell, onRefresh, onLog, onDeleteCycle }
                   </button>
                   <button
                     type="button"
-                    onClick={() => onLog({ ticker: cycle.ticker, option_type: 'call', contracts: Math.floor(cycle.shares / 100) || 1 })}
+                    onClick={() => onLog({ ticker: cycle.ticker, option_type: 'call', contracts: cycle.cc_capacity || 1 })}
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-400
                       hover:text-white border border-gray-700 hover:border-gray-500 rounded-lg transition-all"
                   >
@@ -565,6 +594,13 @@ function HoldingsTab({ cycles, onCalc, onSell, onRefresh, onLog, onDeleteCycle }
                       hover:text-red-400 border border-gray-700 hover:border-red-500/40 rounded-lg transition-all"
                   >
                     <CircleDollarSign className="w-3.5 h-3.5" /> Sell shares
+                  </button>
+                  <button
+                    type="button" onClick={() => onBuy(cycle)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-400
+                      hover:text-emerald-400 border border-gray-700 hover:border-emerald-500/40 rounded-lg transition-all"
+                  >
+                    <PackagePlus className="w-3.5 h-3.5" /> Add shares
                   </button>
                 </>
               )}
@@ -590,6 +626,34 @@ function HoldingsTab({ cycles, onCalc, onSell, onRefresh, onLog, onDeleteCycle }
                 </span>
               )}
             </p>
+          )}
+
+          {cycle.lots?.some(l => l.source === 'buy') && (
+            <div className="px-5 py-2 border-b border-gray-800 space-y-1">
+              <div className="text-[11px] text-gray-500 uppercase tracking-wide">Share lots</div>
+              {cycle.lots.map(lot => (
+                <div key={lot.id} className="flex items-center justify-between gap-3 text-xs">
+                  <span className="font-mono text-gray-400">
+                    {lot.assigned_at} · {lot.source === 'buy' ? 'bought' : 'assigned'} {lot.shares} @ {money(lot.assigned_strike, 4)}
+                    {Number(lot.fees) > 0 && <> + {money(lot.fees)} fees</>}
+                  </span>
+                  {/* Only buys are edited here; an assignment lot belongs to its put leg.
+                      The server refuses once shares have left the cycle. */}
+                  {lot.source === 'buy' && (
+                    <span className="flex gap-1">
+                      <button type="button" onClick={() => onBuy(cycle, lot)} title="Edit this buy"
+                        className="p-1 text-gray-600 hover:text-white transition-colors">
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button type="button" onClick={() => onDeleteLot({ ...lot, ticker: cycle.ticker })} title="Delete this buy"
+                        className="p-1 text-gray-600 hover:text-red-400 transition-colors">
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
 
           <div className="px-5 py-3">

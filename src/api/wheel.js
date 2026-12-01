@@ -31,5 +31,8 @@ export const wheelApi = {
   // Open a cycle from shares assigned before the Wheel tab existed
   createCycle: (body)          => api.post('/wheel/cycles', body),
   sellShares:  (cycleId, body) => api.post(`/wheel/cycles/${cycleId}/sell-shares`, body),
+  buyShares:   (cycleId, body) => api.post(`/wheel/cycles/${cycleId}/buy-shares`, body),
+  updateLot:   (lotId, body)   => api.put(`/wheel/lots/${lotId}`, body),
+  deleteLot:   (lotId)         => api.delete(`/wheel/lots/${lotId}`),
   deleteCycle: (cycleId)       => api.delete(`/wheel/cycles/${cycleId}`),
 }

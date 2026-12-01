@@ -626,3 +626,119 @@ export function SellSharesModal({ open, cycle, onClose, onDone }) {
     </Modal>
   )
 }
+
+/**
+ * Add shares (manual buy lot) — or edit one, when `lot` is passed.
+ *
+ * The server stores each buy as its own `share_lots` row and rebuilds the basis
+ * from every lot; this only previews the result:
+ *   gross    = Σ(qty × price + fees) / shares
+ *   adjusted = gross − net premium / shares
+ */
+export function BuySharesModal({ open, cycle, lot, onClose, onDone }) {
+  const cfg = useCommissions()
+  const [shares, setShares] = useState(lot ? String(lot.shares) : '')
+  const [price, setPrice]   = useState(lot ? String(lot.assigned_strike) : '')
+  const [date, setDate]     = useState(lot?.assigned_at ?? todayStr())
+  const [busy, setBusy]     = useState(false)
+  const [error, setError]   = useState(null)
+  const fee = useAutoFee(shareOrderFee(cfg), { initial: lot?.fees ?? null })
+
+  if (!cycle) return null
+
+  const held   = Number(cycle.shares)
+  const avg    = Number(cycle.avg_assigned_strike)
+  const netPremium = Number(cycle.net_premium)
+  // Editing swaps the lot's old cost out before the new one goes in.
+  const baseShares = held - (lot ? Number(lot.shares) : 0)
+  const baseCost   = avg * held - (lot ? Number(lot.shares) * Number(lot.assigned_strike) + Number(lot.fees) : 0)
+
+  const qty = Math.round(Number(shares))
+  const px  = Number(price)
+  const ok  = qty > 0 && px > 0
+  const total  = baseShares + (ok ? qty : 0)
+  const gross  = ok && total > 0 ? (baseCost + qty * px + fee.amount) / total : null
+  const adjusted = gross == null ? null : gross - netPremium / total
+  const contracts = Math.floor(total / SHARES_PER_CONTRACT)
+  const odd = total - contracts * SHARES_PER_CONTRACT
+
+  async function submit(e) {
+    e.preventDefault()
+    if (!date) return setError('Date is required')
+    if (!ok) return setError('Enter a share count and a price above zero')
+    setBusy(true); setError(null)
+    try {
+      const body = { shares: qty, price: px, fees: fee.amount, date }
+      if (lot) await wheelApi.updateLot(lot.id, body)
+      else     await wheelApi.buyShares(cycle.id, body)
+      onDone?.()
+      onClose()
+    } catch (err) {
+      setError(err?.message || 'Failed to save the buy')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal isOpen={open} onClose={onClose} title={`${lot ? 'Edit' : 'Add'} ${cycle.ticker} shares`} size="sm">
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs text-gray-400 font-medium mb-1.5">Shares bought</label>
+            <input type="number" step="1" min="1" required inputMode="numeric" placeholder="50"
+              value={shares} onChange={e => setShares(e.target.value)} className={inputCls} />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-400 font-medium mb-1.5">Price per share</label>
+            <input type="number" step="0.0001" min="0.0001" required inputMode="decimal" placeholder="12.40"
+              value={price} onChange={e => setPrice(e.target.value)} className={inputCls} />
+            {ok && <p className="text-[11px] text-gray-500 mt-1.5 font-mono">= {money(qty * px)}</p>}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs text-gray-400 font-medium mb-1.5">Date bought</label>
+            <DatePicker value={date} onChange={setDate} />
+          </div>
+          <FeeField label="Commission (optional)" fee={fee} hint="Added to the lot's cost." />
+        </div>
+
+        {gross != null && (
+          <div className="px-3 py-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 space-y-1">
+            <div className="text-xs text-gray-400">
+              {total} shares · avg cost <span className="font-mono text-white">{money(gross)}</span>
+              {' '}· effective basis <span className="font-mono font-semibold text-emerald-400">{money(adjusted)}</span>
+            </div>
+            <p className="text-[11px] text-gray-500 font-mono">
+              B = {money(gross)} − {money(netPremium)} premium / {total}
+              {held > 0 && cycle.basis != null && <> (was {money(cycle.basis)})</>}
+            </p>
+            <p className="text-[11px] text-gray-500">
+              Covered-call capacity {contracts} contract{contracts === 1 ? '' : 's'}
+              {odd > 0 && <> · {odd} uncovered</>}
+            </p>
+          </div>
+        )}
+
+        {error && (
+          <div className="flex gap-2 px-3 py-2 bg-red-900/20 border border-red-800/40 rounded-lg text-xs text-red-400">
+            <TriangleAlert className="w-3.5 h-3.5 shrink-0 mt-px" />{error}
+          </div>
+        )}
+
+        <div className="flex gap-3 justify-end">
+          <button type="button" onClick={onClose}
+            className="px-4 py-2 text-sm font-medium text-gray-400 hover:text-white bg-gray-800 hover:bg-gray-700 rounded-lg transition-colors">
+            Cancel
+          </button>
+          <button type="submit" disabled={busy || !ok}
+            className="px-5 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition-colors">
+            {busy ? 'Saving…' : lot ? 'Save changes' : `Add ${ok ? qty : ''} shares`}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
