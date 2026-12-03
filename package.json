@@ -22,7 +22,7 @@
     "test:lifecycle": "node wheel-lifecycle-tests.mjs",
     "test:dragon": "node dragon-tests.mjs && node schwab-import-tests.mjs && node quotes-tests.mjs && node fx-tests.mjs && node positions-tests.mjs && node backup-tests.mjs",
     "test:dragon-review": "node dragon-review-tests.mjs",
-    "test:valuation": "node valuation-tests.mjs"
+    "test:valuation": "node valuation-tests.mjs && node sec-tests.mjs && node watchlist-tests.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

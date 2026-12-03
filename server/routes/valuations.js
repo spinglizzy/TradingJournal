@@ -3,6 +3,7 @@ import { Router } from 'express'
 import pool from '../db.js'
 import { defaultInputs, cleanInputs } from '../lib/valuationEngine.js'
 import { bad, isDate } from '../lib/dragonValidate.js'
+import { lookupTicker } from '../lib/sec.js'
 
 /**
  * Valuations — per-stock DD model. Stores raw inputs only; every output is
@@ -37,17 +38,34 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   const ticker = String(req.body?.ticker ?? '').trim().toUpperCase()
   if (!/^[A-Z0-9.-]{1,10}$/.test(ticker)) throw bad('Enter a ticker like SOFI or BRK.B.')
+  // Name + CIK from SEC. A miss or an SEC outage still adds the stock — the name can be typed.
+  let sec = 'unknown', hit = null
+  try { hit = await lookupTicker(ticker); if (hit) sec = 'found' } catch (err) { sec = 'error'; console.warn('SEC lookup failed:', err.message) }
   try {
     const { rows } = await pool.query(
-      `INSERT INTO valuations (user_id, ticker, name, inputs, sort_order)
-       VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(sort_order) + 1 FROM valuations WHERE user_id = $1), 0))
+      `INSERT INTO valuations (user_id, ticker, cik, name, inputs, sort_order)
+       VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT MAX(sort_order) + 1 FROM valuations WHERE user_id = $1), 0))
        RETURNING ${COLS}`,
-      [req.userId, ticker, String(req.body?.name ?? '').trim().slice(0, 200) || null, defaultInputs()])
-    res.json(rows[0])
+      [req.userId, ticker, hit?.cik ?? null, hit?.name ?? null, defaultInputs()])
+    res.json({ ...rows[0], sec })
   } catch (err) {
     if (err.code === '23505') throw Object.assign(new Error(`${ticker} is already in your Valuations.`), { status: 409 })
     throw err
   }
+})
+
+/** Drag-and-drop order: ids in their new order. Only the caller's rows move; updated_at is left alone. */
+router.put('/order', async (req, res) => {
+  const ids = req.body?.ids
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((x) => typeof x === 'string' && UUID.test(x)) || new Set(ids).size !== ids.length) {
+    throw bad('ids must be a list of distinct valuation ids.')
+  }
+  await pool.query(
+    `UPDATE valuations v SET sort_order = o.ord
+       FROM unnest($1::uuid[]) WITH ORDINALITY AS o(id, ord)
+      WHERE v.id = o.id AND v.user_id = $2`, [ids, req.userId])
+  res.json({ ok: true })
 })
 
 router.get('/:id', async (req, res) => res.json(await one(req.userId, req.params.id)))
