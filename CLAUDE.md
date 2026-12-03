@@ -15,6 +15,7 @@ npm run test:dragon    # Dragon cost-basis engine unit tests (no DB)
 npm run test:wheel     # Wheel basis engine + strike calculator unit tests (no DB)
 npm run test:lifecycle # Drives the real wheel router against an in-memory pg shim (no DB)
 npm run test:gate      # Pre-Entry Gate verdict engine unit tests (no DB)
+npm run test:valuation # Valuations model engine vs the SOFI spreadsheet numbers (no DB)
 npm run test:stats     # Win/loss + win-rate definitions, and the anti-drift grep over server/routes (no DB)
 ```
 
@@ -65,6 +66,11 @@ The Vite dev server proxies `/api/*` and `/uploads/*` to `http://localhost:3001`
 - Backup: `server/lib/dragonBackup.js`. Restore refuses a non-empty ledger (409) unless `wipe: true`; ids are remapped and the result replayed before commit. Every restored row goes through `normalize()` (`server/lib/dragonValidate.js`, shared with the transaction routes) first.
 - Security (`dragon_migration_04.sql`): `anon`/`authenticated` have NO grants on `dragon_*` — the browser only uses the Express API. `holding_id` and `ref_id` are composite FKs with `user_id`, so a row can never link into another user's ledger.
 - Tests: `quotes-tests`, `fx-tests`, `positions-tests` (real-file part needs a `*Positions*.csv` in `test-fixtures/`), `backup-tests` — all in `npm run test:dragon`.
+
+### Valuations (`/valuations`) — per-stock DD model
+- `server/lib/valuationEngine.js` is the pure model, imported by the client (live recalc) and the server (snapshot outputs are the server re-run only; any client outputs are ignored). Same split as `gateVerdict.js`. Bump `ENGINE_VERSION` on any formula change; snapshots store it.
+- Units: $ millions and millions of shares. Projection runs guide FY+1 … +years; `years` is clamped 3–10 and drives the table, the bear/base/bull closed-form values and the sensitivity grid alike. Margin glides linearly year 1 → year n; shares compound from the guide count. Blank or bad inputs give null, never NaN.
+- `valuation-tests.mjs` holds Sam's SOFI spreadsheet: 2027 EPS 0.90, 2031 EPS 2.22, FV 9.95 / 25.20 / 46.99.
 
 ### Pre-Entry Gate (a widget in the premarket plan)
 - A pre-trade check for NQ/ICT discretionary entries. It renders **only** as a section inside `PremarketPlanEditor` — the plan is what's open on screen through the session. There is no overlay and no keyboard shortcut; both existed and were removed as unnecessary. `GateContext` prefetches the factor config on app load so the gate never waits on I/O.
