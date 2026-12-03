@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { SCENARIOS } from '../../../server/lib/valuationEngine.js'
 import { NumInput } from './parts.jsx'
 import { SCEN_LABEL, SCEN_TEXT } from './format.js'
@@ -36,29 +37,40 @@ export default function ScenarioTable({ inputs, years, onScenario, onSelect }) {
     { f: 'pe',   label: 'Exit P/E', unit: 'x' },
   ]
   const sel = inputs.scenario
+  // Phones show one scenario column at a time; this only picks which one to view, not the model's scenario.
+  const [view, setView] = useState(sel)
+  const only = (k) => (k === view ? '' : 'hidden sm:table-cell')
   return (
-    <div className="overflow-x-auto -mx-1">
-      <table className="w-full min-w-[600px] text-sm">
+    <div className="-mx-1">
+      <div className="sm:hidden flex p-1 mb-3 bg-gray-800 rounded-lg" role="tablist" aria-label="Scenario column">
+        {SCENARIOS.map((k) => (
+          <button key={k} role="tab" aria-selected={view === k} onClick={() => setView(k)}
+            className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition-colors ${view === k ? `bg-gray-900 ${SCEN_TEXT[k]}` : 'text-gray-500'}`}>
+            {SCEN_LABEL[k]}{sel === k ? ' •' : ''}
+          </button>
+        ))}
+      </div>
+      <table className="w-full text-sm">
         <thead>
           <tr className="text-[11px] text-gray-500">
             <th className="text-left font-medium px-1 pb-2">Input</th>
             {SCENARIOS.map((k) => (
-              <th key={k} className="px-1 pb-2 w-28">
-                <button onClick={() => onSelect(k)}
+              <th key={k} className={`px-1 pb-2 w-24 sm:w-28 ${only(k)}`}>
+                <button onClick={() => onSelect(k)} title="Use this scenario in the model"
                   className={`w-full py-1 rounded-md font-semibold transition-colors ${sel === k ? `bg-indigo-500/15 ${SCEN_TEXT[k]}` : 'text-gray-500 hover:text-gray-300'}`}>
                   {SCEN_LABEL[k]}
                 </button>
               </th>
             ))}
-            <th className="text-left font-medium px-2 pb-2 w-32">Spread</th>
+            <th className="text-left font-medium px-2 pb-2 w-28 sm:w-32">Spread</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.f} className="border-t border-gray-800/60">
-              <td className="px-1 py-1.5 text-gray-300 whitespace-nowrap">{r.label} <span className="text-[11px] text-gray-600">{r.unit}</span></td>
+              <td className="px-1 py-1.5 text-gray-300">{r.label} <span className="text-[11px] text-gray-600">{r.unit}</span></td>
               {SCENARIOS.map((k) => (
-                <td key={k} className={`px-1 py-1.5 ${sel === k ? 'bg-indigo-500/5' : ''}`}>
+                <td key={k} className={`px-1 py-1.5 ${sel === k ? 'bg-indigo-500/5' : ''} ${only(k)}`}>
                   <NumInput aria-label={`${SCEN_LABEL[k]} ${r.label}`} pct={r.pct}
                     value={inputs.scenarios[k][r.f]} onChange={(v) => onScenario(k, r.f, v)} />
                 </td>
@@ -70,6 +82,9 @@ export default function ScenarioTable({ inputs, years, onScenario, onSelect }) {
           ))}
         </tbody>
       </table>
+      <p className="text-[11px] text-gray-600 mt-2 px-1">
+        Spread: <span className="text-red-400">●</span> bear <span className="text-gray-200">●</span> base <span className="text-emerald-400">●</span> bull — left is the lowest value, right the highest.
+      </p>
     </div>
   )
 }

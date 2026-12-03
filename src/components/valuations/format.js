@@ -16,3 +16,6 @@ export function ago(ts) {
 }
 /** Older than a week — the price is probably stale. */
 export const isStale = (ts) => !!ts && Date.now() - new Date(ts).getTime() > 7 * 86_400_000
+
+/** First column of a sideways-scrolling table: stays put. Background hides what slides under it. */
+export const stickyCol = 'sticky left-0 z-10 vt-solid'

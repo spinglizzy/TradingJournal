@@ -127,7 +127,7 @@ export default function ValuationDetail() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <label className="block">
                 <span className="block text-xs text-gray-400 font-medium mb-1.5">Current price</span>
-                <NumInput prefix="$" value={inputs.price} onChange={(v) => edit((i) => { i.price = v })} />
+                <NumInput prefix="$" dp={2} value={inputs.price} onChange={(v) => edit((i) => { i.price = v })} />
                 <span className={`block text-[11px] mt-1 ${isStale(row.price_updated_at) ? 'text-amber-400' : 'text-gray-600'}`}>
                   {row.price_updated_at ? `Price updated ${ago(row.price_updated_at)}` : 'No price yet'}
                 </span>

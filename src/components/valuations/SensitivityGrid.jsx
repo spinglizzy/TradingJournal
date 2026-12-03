@@ -1,5 +1,5 @@
-import { NumInput } from './parts.jsx'
-import { usd, sPct } from './format.js'
+import { NumInput, ScrollX } from './parts.jsx'
+import { usd, sPct, stickyCol } from './format.js'
 
 const near = (a, b) => a !== '' && b !== '' && Math.abs(Number(a) - Number(b)) < 1e-9
 
@@ -28,11 +28,11 @@ export default function SensitivityGrid({ out, inputs, onGrid }) {
         <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm bg-red-500/60" /> below price</span>
         <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm ring-2 ring-indigo-400" /> your {inputs.scenario} case</span>
       </div>
-      <div className="overflow-x-auto">
+      <ScrollX>
         <table className="text-sm border-separate border-spacing-1">
           <thead>
             <tr>
-              <th className="text-[10px] font-normal text-gray-500 text-left leading-tight pr-1">Terminal margin ↓<br />Exit P/E →</th>
+              <th className={`text-[10px] font-normal text-gray-500 text-left leading-tight pr-1 ${stickyCol}`}>Terminal margin ↓<br />Exit P/E →</th>
               {pes.map((p, j) => (
                 <th key={j} className="w-20"><NumInput className="min-w-[4.75rem]" aria-label={`Grid P/E ${j + 1}`} value={p} suffix="x" onChange={(v) => setAt('pes', j, v)} /></th>
               ))}
@@ -41,7 +41,7 @@ export default function SensitivityGrid({ out, inputs, onGrid }) {
           <tbody>
             {margins.map((m, i) => (
               <tr key={i}>
-                <th className="w-20"><NumInput className="min-w-[4.75rem]" aria-label={`Grid margin ${i + 1}`} value={m} pct suffix="%" onChange={(v) => setAt('margins', i, v)} /></th>
+                <th className={`w-20 ${stickyCol}`}><NumInput className="min-w-[4.75rem]" aria-label={`Grid margin ${i + 1}`} value={m} pct suffix="%" onChange={(v) => setAt('margins', i, v)} /></th>
                 {pes.map((p, j) => {
                   const fv = cells[i][j]
                   const isBase = near(m, s.mT) && near(p, s.pe)
@@ -57,7 +57,7 @@ export default function SensitivityGrid({ out, inputs, onGrid }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       {!baseShown && s.mT !== '' && s.pe !== '' && (
         <p className="text-[11px] text-gray-500 mt-2">
           Your {inputs.scenario} case ({(s.mT * 100).toFixed(1)}%, {s.pe}x) isn't on this grid — edit a row or column to include it.

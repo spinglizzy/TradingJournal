@@ -1,5 +1,6 @@
 import { SCENARIOS } from '../../../server/lib/valuationEngine.js'
-import { usd, mil, pct1, sPct, tone, SCEN_LABEL, SCEN_TEXT } from './format.js'
+import { usd, mil, pct1, sPct, tone, SCEN_LABEL, SCEN_TEXT, stickyCol } from './format.js'
+import { ScrollX } from './parts.jsx'
 
 function Row({ label, children, cls = 'text-gray-200' }) {
   return (
@@ -41,18 +42,25 @@ export function OutputsPanel({ out, inputs, onSelect }) {
   )
 }
 
-/** Year-by-year table for the selected scenario, starting from the guide year. */
+/** A known (non-projected) year: actual or guide. Margin, EPS and P/E come from its own numbers. */
+function knownCol(year, kind, rev, ni, shares, price, prevEps) {
+  const num = (v) => (v === '' || v == null ? null : Number(v))
+  rev = num(rev); ni = num(ni); shares = num(shares)
+  const eps = ni != null && shares > 0 ? ni / shares : null
+  return { year, kind, revenue: rev, netIncome: ni, shares, eps,
+    margin: rev > 0 && ni != null ? ni / rev : null,
+    epsGrowth: eps != null && prevEps > 0 ? eps / prevEps - 1 : null,
+    pe: eps > 0 && price > 0 ? price / eps : null }
+}
+
+/** Actual → guide → projections for the selected scenario, in one line. */
 export function ProjectionTable({ out, inputs }) {
-  const g = inputs.guide
-  const fy = Number(g.fy) || null
-  const gEps = g.net_income !== '' && g.shares > 0 ? g.net_income / g.shares : null
+  const a = inputs.actual, g = inputs.guide
   const price = Number(inputs.price)
-  const cols = [
-    { year: fy ?? 0, guide: true, revenue: g.revenue, margin: g.revenue > 0 && g.net_income !== '' ? g.net_income / g.revenue : null,
-      netIncome: g.net_income, shares: g.shares, eps: gEps, epsGrowth: null, pe: gEps > 0 && price > 0 ? price / gEps : null },
-    ...out.rows,
-  ]
-  const label = (c) => (fy ? `FY${String(c.year).slice(-2)}${c.guide ? ' guide' : 'E'}` : c.guide ? 'Guide' : `Y${c.year}`)
+  const actual = knownCol(Number(a.fy) || null, 'A', a.revenue.v, a.net_income.v, a.shares.v, price, null)
+  const guide = knownCol(Number(g.fy) || null, 'guide', g.revenue, g.net_income, g.shares, price, actual.eps)
+  const cols = [actual, guide, ...out.rows.map((r) => ({ ...r, kind: 'E' }))]
+  const label = (c) => (c.year ? `FY${String(c.year).slice(-2)}${c.kind === 'guide' ? ' guide' : c.kind}` : c.kind === 'A' ? 'Actual' : c.kind === 'guide' ? 'Guide' : '')
   const lines = [
     ['Revenue ($M)', (c) => mil(c.revenue)],
     ['Net margin', (c) => pct1(c.margin)],
@@ -60,26 +68,27 @@ export function ProjectionTable({ out, inputs }) {
     ['Diluted shares (M)', (c) => mil(c.shares)],
     ['EPS', (c) => usd(c.eps)],
     ['EPS growth', (c) => <span className={tone(c.epsGrowth)}>{sPct(c.epsGrowth)}</span>],
-    ['P/E at today\'s price', (c) => (c.pe == null ? '—' : `${c.pe.toFixed(1)}x`)],
+    ["P/E at today's price", (c) => (c.pe == null ? '—' : `${c.pe.toFixed(1)}x`)],
   ]
+  const known = (c) => c.kind !== 'E'
   return (
-    <div className="overflow-x-auto">
+    <ScrollX>
       <table className="w-full text-sm">
         <thead>
           <tr className="text-[11px] text-gray-500">
-            <th className="text-left font-medium pb-2 pr-3" />
-            {cols.map((c, i) => <th key={i} className={`text-right font-medium pb-2 px-2 whitespace-nowrap ${c.guide ? 'text-gray-600' : ''}`}>{label(c)}</th>)}
+            <th className={`text-left font-medium pb-2 pr-3 ${stickyCol}`} />
+            {cols.map((c, i) => <th key={i} className={`text-right font-medium pb-2 px-2 whitespace-nowrap ${known(c) ? 'text-gray-600' : ''}`}>{label(c)}</th>)}
           </tr>
         </thead>
         <tbody>
           {lines.map(([name, f]) => (
             <tr key={name} className="border-t border-gray-800/60">
-              <td className="py-1.5 pr-3 text-gray-400 whitespace-nowrap">{name}</td>
-              {cols.map((c, i) => <td key={i} className={`py-1.5 px-2 text-right font-mono ${c.guide ? 'text-gray-500' : 'text-gray-200'}`}>{f(c)}</td>)}
+              <td className={`py-1.5 pr-3 text-gray-400 whitespace-nowrap ${stickyCol}`}>{name}</td>
+              {cols.map((c, i) => <td key={i} className={`py-1.5 px-2 text-right font-mono ${known(c) ? 'text-gray-500' : 'text-gray-200'} ${i === 1 ? 'border-r border-gray-800' : ''}`}>{f(c)}</td>)}
             </tr>
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollX>
   )
 }
