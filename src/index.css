@@ -385,3 +385,15 @@
 .vt-fade  { background: linear-gradient(to left, var(--color-card), transparent); }
 [data-theme-name="liquid-dark"] .vt-solid { background-color: #0e0e0e; }
 [data-theme-name="liquid-dark"] .vt-fade  { background: linear-gradient(to left, #0e0e0e, transparent); }
+/* Valuations: read-only rich text in snapshots (the editor's own styles only load with an editor). */
+.vt-rich .ProseMirror { outline: none; line-height: 1.7; }
+.vt-rich .ProseMirror > * + * { margin-top: 0.4rem; }
+.vt-rich .ProseMirror h1 { font-size: 1.25rem; font-weight: 700; color: #fff; }
+.vt-rich .ProseMirror h2 { font-size: 1.1rem; font-weight: 600; color: #f3f4f6; }
+.vt-rich .ProseMirror h3 { font-weight: 600; color: #e5e7eb; }
+.vt-rich .ProseMirror strong { color: #f9fafb; }
+.vt-rich .ProseMirror ul { list-style: disc; padding-left: 1.4rem; }
+.vt-rich .ProseMirror ol { list-style: decimal; padding-left: 1.4rem; }
+.vt-rich .ProseMirror blockquote { border-left: 3px solid #4f46e5; padding-left: 0.9rem; color: #9ca3af; font-style: italic; }
+.vt-rich .ProseMirror a { color: #818cf8; text-decoration: underline; }
+.vt-rich .ProseMirror img { max-width: 100%; border-radius: 0.5rem; }

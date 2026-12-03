@@ -8,4 +8,7 @@ export const valuationsApi = {
   update:  (id, body) => api.put(`/valuations/${id}`, body),     // { inputs?, name?, status?, conviction?, next_earnings_date? }
   remove:  (id)       => api.delete(`/valuations/${id}`),
   reorder: (ids)      => api.put('/valuations/order', { ids }),
+  snapshots:      (id)            => api.get(`/valuations/${id}/snapshots`),
+  saveSnapshot:   (id, body)      => api.post(`/valuations/${id}/snapshots`, body),   // { type, note }
+  deleteSnapshot: (id, sid)       => api.delete(`/valuations/${id}/snapshots/${sid}`),
 }
