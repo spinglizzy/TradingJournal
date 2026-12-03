@@ -1,7 +1,6 @@
-/* global process -- server-only file; the repo eslint config is browser-scoped */
 import { Router } from 'express'
 import pool from '../db.js'
-import { defaultInputs, cleanInputs } from '../lib/valuationEngine.js'
+import { defaultInputs, cleanInputs, cleanDd, model, ENGINE_VERSION } from '../lib/valuationEngine.js'
 import { bad, isDate } from '../lib/dragonValidate.js'
 import { lookupTicker } from '../lib/sec.js'
 
@@ -10,12 +9,6 @@ import { lookupTicker } from '../lib/sec.js'
  * derived by valuationEngine.js (client live, server for snapshots).
  */
 const router = Router()
-
-/** Feature flag: comma-separated Supabase user ids. Unset = nobody sees the tab. */
-const allowed = (userId) => (process.env.VALUATIONS_USERS || '').split(',').map((s) => s.trim()).includes(userId)
-
-router.get('/enabled', (req, res) => res.json({ enabled: allowed(req.userId) }))
-router.use((req, _res, next) => next(allowed(req.userId) ? undefined : Object.assign(new Error('Not found'), { status: 404 })))
 
 router.param('id', (_req, _res, next, id) =>
   next(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? undefined : bad('Not a valid id')))
@@ -85,6 +78,7 @@ router.put('/:id', async (req, res) => {
     sets.push(`price_updated_at = CASE WHEN inputs->'price' IS NOT DISTINCT FROM ${p} THEN price_updated_at
                                        WHEN ${p} = '""'::jsonb THEN NULL ELSE NOW() END`)
   }
+  if ('dd' in b) set('dd', cleanDd(b.dd))
   if ('name' in b) set('name', String(b.name ?? '').trim().slice(0, 200) || null)
   if ('status' in b) {
     if (!STATUSES.includes(b.status)) throw bad('Unknown status.')
@@ -111,6 +105,45 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const { rowCount } = await pool.query(`DELETE FROM valuations WHERE id = $1 AND user_id = $2`, [req.params.id, req.userId])
   if (!rowCount) throw Object.assign(new Error('Valuation not found'), { status: 404 })
+  res.json({ ok: true })
+})
+
+// ── Snapshots: frozen copies. Inputs + DD come from the SAVED row (the client flushes
+// its autosave first); outputs are always this server's engine run — never the client's.
+const SNAP_TYPES = ['earnings', 'price', 'thesis', 'other']
+const SNAP_COLS = 'id, valuation_id, created_at, type, note, engine_version, inputs, outputs, dd'
+router.param('sid', (_req, _res, next, id) =>
+  next(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? undefined : bad('Not a valid id')))
+
+// shortcut: returns every snapshot in full (a few KB each); page or slim the list if a stock passes a few hundred.
+router.get('/:id/snapshots', async (req, res) => {
+  await one(req.userId, req.params.id)
+  const { rows } = await pool.query(
+    `SELECT ${SNAP_COLS} FROM valuation_snapshots WHERE valuation_id = $1 AND user_id = $2 ORDER BY created_at`, [req.params.id, req.userId])
+  res.json(rows)
+})
+
+router.post('/:id/snapshots', async (req, res) => {
+  const type = req.body?.type
+  if (!SNAP_TYPES.includes(type)) throw bad('Pick a snapshot type.')
+  const note = String(req.body?.note ?? '').trim().slice(0, 500) || null
+  const v = await one(req.userId, req.params.id)
+  const inputs = cleanInputs(v.inputs)
+  const outputs = { ...model(inputs), meta: {
+    ticker: v.ticker, name: v.name, status: v.status, conviction: v.conviction,
+    next_earnings_date: v.next_earnings_date, price_updated_at: v.price_updated_at,
+  } }
+  const { rows } = await pool.query(
+    `INSERT INTO valuation_snapshots (user_id, valuation_id, type, note, engine_version, inputs, outputs, dd)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${SNAP_COLS}`,
+    [req.userId, v.id, type, note, ENGINE_VERSION, inputs, outputs, cleanDd(v.dd)])
+  res.json(rows[0])
+})
+
+router.delete('/:id/snapshots/:sid', async (req, res) => {
+  const { rowCount } = await pool.query(
+    'DELETE FROM valuation_snapshots WHERE id = $1 AND valuation_id = $2 AND user_id = $3', [req.params.sid, req.params.id, req.userId])
+  if (!rowCount) throw Object.assign(new Error('Snapshot not found'), { status: 404 })
   res.json({ ok: true })
 })
 

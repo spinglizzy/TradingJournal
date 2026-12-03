@@ -123,3 +123,26 @@ export function model(inputs) {
     },
   }
 }
+
+// ── Due diligence ────────────────────────────────────────────────────────────
+/** Rich-text sections (TipTap HTML), in display order. Catalysts are a dated list, not text. */
+export const DD_SECTIONS = [
+  ['thesis', 'Thesis'], ['drivers', 'Key drivers'], ['risks', 'Risks'],
+  ['kill', 'Kill criteria'], ['notes', 'Notes'],
+]
+export const MAX_DD_CHARS = 200_000
+const isYmd = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s))
+
+/** Whitelist the DD shape: known sections as strings, catalysts as [{ date, text }]. */
+export function cleanDd(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {}
+  const out = Object.fromEntries(DD_SECTIONS.map(([k]) => [k, typeof d[k] === 'string' ? d[k].slice(0, MAX_DD_CHARS) : '']))
+  out.catalysts = (Array.isArray(d.catalysts) ? d.catalysts : []).slice(0, 100).map((c) => ({
+    date: isYmd(c?.date) ? c.date : '',
+    text: typeof c?.text === 'string' ? c.text.slice(0, 300) : '',
+  }))
+  return out
+}
+
+/** "<p></p>" and friends count as empty. */
+export const ddText = (html) => String(html ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()

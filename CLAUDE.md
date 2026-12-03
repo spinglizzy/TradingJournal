@@ -70,10 +70,12 @@ The Vite dev server proxies `/api/*` and `/uploads/*` to `http://localhost:3001`
 ### Valuations (`/valuations`) — per-stock DD model
 - `server/lib/valuationEngine.js` is the pure model, imported by the client (live recalc) and the server (snapshot outputs are the server re-run only; any client outputs are ignored). Same split as `gateVerdict.js`. Bump `ENGINE_VERSION` on any formula change; snapshots store it.
 - Units: $ millions and millions of shares. Projection runs guide FY+1 … +years; `years` is clamped 3–10 and drives the table, the bear/base/bull closed-form values and the sensitivity grid alike. Margin glides linearly year 1 → year n; shares compound from the guide count. Blank or bad inputs give null, never NaN.
-- **Feature flag:** `VALUATIONS_USERS` (server env, comma-separated Supabase user ids). `GET /api/valuations/enabled` tells TopNav whether to show the tab; every other valuations route 404s for anyone not listed. Unset = hidden for everyone. Remove the flag once steps 3–5 ship.
 - Autosave: inputs/meta edits merge into one pending patch, sent ~800 ms after the last keystroke, one request at a time, flushed on leaving the page. `cleanInputs()` (in the engine) whitelists the inputs shape on every PUT. `price_updated_at` moves only when `inputs.price` changes.
 - Watchlist (`/valuations`): pure helpers in `src/lib/watchlist.js` (`flags`, `sortRows`, `reorderSubset`; `watchlist-tests.mjs`). Highlights: earnings 0–14 days ahead (NY date), `updated_at` 90+ days old, `has_new_filing`. Drag only in "My order"; dragging inside a status filter moves only the visible rows and hidden rows keep their slots. `PUT /valuations/order` writes `sort_order` and deliberately leaves `updated_at` alone (reordering isn't updating the model). The highlight is an absolute bar, not a border colour — liquid-dark forces `.border-gray-800` with `!important`.
 - Add stock: `server/lib/sec.js` `lookupTicker` (company_tickers.json, cached per instance for a day; `BRK.B` → SEC's `BRK-B`) fills `cik` + `name`. A ticker SEC doesn't list, or an SEC outage, still adds the stock with a notice. Every SEC request goes through `secFetch` (needs `SEC_USER_AGENT`, ≥120 ms apart per instance).
+- Detail page tabs: Model · Due diligence · History. DD (`dd` JSONB) = TipTap HTML for thesis/drivers/risks/kill/notes + `catalysts: [{date, text}]`, whitelisted by `cleanDd()` (engine file) on every PUT and autosaved like inputs. Snapshot views render stored HTML through a read-only TipTap editor (`RichView`), never innerHTML.
+- Snapshots: "Save snapshot" first `flush()`es the autosave (resolves true only when nothing is left unsaved), then `POST /:id/snapshots {type, note}`. The server builds the snapshot from the SAVED row — inputs + dd as stored, outputs = its own `model()` run plus `meta` (ticker, status, conviction…), stamped with `ENGINE_VERSION`. Rows are insert-only (UPDATE trigger); delete is allowed. Compare/view helpers in `src/lib/snapshots.js` (`snapshot-tests.mjs`) compare RAW values (float noise isn't a change) and DD by plain text.
+- The detail page ignores load responses that land after its effect is gone (StrictMode's double run): a late GET used to overwrite an edit made right after the page opened.
 - `scripts/seed-sofi-valuation.mjs <user_id>` seeds the SOFI model (no-op if present); run for Sam 2026-12-03.
 - `valuation-tests.mjs` holds Sam's SOFI spreadsheet: 2027 EPS 0.90, 2031 EPS 2.22, FV 9.95 / 25.20 / 46.99.
 
@@ -128,7 +130,6 @@ SUPABASE_SERVICE_ROLE_KEY  # Supabase service role key (backend only — never e
 DATABASE_URL               # PostgreSQL connection string (Supabase pooler)
 PORT                       # Express port, defaults to 3001
 SEC_USER_AGENT             # "PulseJournal <contact email>" — SEC EDGAR requires it (server only)
-VALUATIONS_USERS           # Valuations tab feature flag: user ids that can see it
 FINNHUB_API_KEY            # Dragon auto prices (server only — Vercel env + .env; never sent to the browser)
 ```
 

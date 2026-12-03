@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Trash2 } from 'lucide-react'
+import { ArrowLeft, Trash2, Camera } from 'lucide-react'
+import Modal from '../components/ui/Modal.jsx'
+import History from '../components/valuations/History.jsx'
+import DdPanel from '../components/valuations/DdPanel.jsx'
+import { SNAP_TYPES } from '../lib/snapshots.js'
+import { btnPrimary, btnGhost } from '../components/dragon/format.js'
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { valuationsApi } from '../api/valuations.js'
-import { model, MIN_YEARS, MAX_YEARS } from '../../server/lib/valuationEngine.js'
+import { model, cleanDd, MIN_YEARS, MAX_YEARS } from '../../server/lib/valuationEngine.js'
 import LoadingSpinner from '../components/ui/LoadingSpinner.jsx'
 import { ErrorBox } from '../components/dragon/ui.jsx'
 import { Card, NumInput, SaveStatus } from '../components/valuations/parts.jsx'
-import { ago, isStale, STATUSES } from '../components/valuations/format.js'
+import { ago, isStale, STATUSES, usd } from '../components/valuations/format.js'
 import ScenarioTable from '../components/valuations/ScenarioTable.jsx'
 import SensitivityGrid from '../components/valuations/SensitivityGrid.jsx'
 import { OutputsPanel, ProjectionTable } from '../components/valuations/Outputs.jsx'
@@ -25,7 +30,8 @@ function useAutosave(id, onSaved) {
   const flush = useCallback(() => {
     clearTimeout(timer.current)
     const patch = pending.current
-    if (!Object.keys(patch).length) return chain.current
+    const clean = () => !Object.keys(pending.current).length
+    if (!Object.keys(patch).length) return chain.current.then(clean)
     pending.current = {}
     setSave({ state: 'saving', error: null })
     chain.current = chain.current
@@ -37,7 +43,7 @@ function useAutosave(id, onSaved) {
         pending.current = { ...patch, ...pending.current }   // keep it; the next edit or Retry resends
         setSave({ state: 'error', error: err?.message || 'Save failed' })
       })
-    return chain.current
+    return chain.current.then(clean)   // true = everything is saved
   }, [id, onSaved])
 
   const queue = useCallback((patch) => {
@@ -63,10 +69,21 @@ export default function ValuationDetail() {
   const { id } = useParams()
   const [row, setRow] = useState(null)
   const [inputs, setInputs] = useState(null)
+  const [dd, setDd] = useState(null)
+  const [snaps, setSnaps] = useState([])
+  const [tab, setTab] = useState('model')
+  const [snapForm, setSnapForm] = useState(null)   // { type, note } while the save-snapshot dialog is open
+  const [snapBusy, setSnapBusy] = useState(false)
+  const [notice, setNotice] = useState(null)
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    valuationsApi.get(id).then((r) => { setRow(r); setInputs(r.inputs) }, (err) => setError(err?.message || 'Failed to load'))
+    // A response that lands after this effect is gone (StrictMode's second run, a fast id change)
+    // must not overwrite edits already made on screen.
+    let live = true
+    valuationsApi.get(id).then((r) => { if (live) { setRow(r); setInputs(r.inputs); setDd(cleanDd(r.dd)) } }, (err) => live && setError(err?.message || 'Failed to load'))
+    valuationsApi.snapshots(id).then((s) => live && setSnaps(s), (err) => live && setError(err?.message || 'Failed to load snapshots'))
+    return () => { live = false }
   }, [id])
 
   const onSaved = useCallback((r) => setRow((prev) => ({ ...prev, price_updated_at: r.price_updated_at, updated_at: r.updated_at })), [])
@@ -88,9 +105,27 @@ export default function ValuationDetail() {
     return next
   })
   const meta = (patch) => { setRow((r) => ({ ...r, ...patch })); queue(patch) }
+  const editDd = (next) => { setDd(next); queue({ dd: next }) }
+
+  // Save what's on screen first, so the snapshot (built server-side from the saved row) matches it.
+  async function saveSnapshot(e) {
+    e.preventDefault()
+    setSnapBusy(true)
+    try {
+      if (!(await flush())) throw new Error('Your latest edits could not be saved, so the snapshot was not taken. Retry the save first.')
+      const s = await valuationsApi.saveSnapshot(id, snapForm)
+      setSnaps((list) => [...list, s]); setSnapForm(null)
+      setNotice(`Snapshot saved — base fair value ${usd(s.outputs.scenarios.base.fairValue)}.`)
+    } catch (err) { setSnapForm(null); setError(err?.message || 'Snapshot failed') }
+    finally { setSnapBusy(false) }
+  }
+  async function deleteSnapshot(s) {
+    try { await valuationsApi.deleteSnapshot(id, s.id); setSnaps((list) => list.filter((x) => x.id !== s.id)) }
+    catch (err) { setError(err?.message || 'Delete failed') }
+  }
 
   if (error) return <ErrorBox>{error}</ErrorBox>
-  if (!row || !inputs) return <LoadingSpinner className="h-64" />
+  if (!row || !inputs || !dd) return <LoadingSpinner className="h-64" />
 
   const fyLabel = (v) => (v ? `FY${String(v).slice(-2)}` : '')
   const hist = [['revenue', 'Revenue', '$M'], ['net_income', 'Net income', '$M'], ['shares', 'Diluted shares', 'M']]
@@ -123,6 +158,9 @@ export default function ValuationDetail() {
             <input type="date" value={row.next_earnings_date ?? ''} onChange={(e) => meta({ next_earnings_date: e.target.value || null })} className={selectCls} />
           </label>
           <div className="w-28 text-right"><SaveStatus {...save} onRetry={flush} /></div>
+          <button onClick={() => setSnapForm({ type: 'earnings', note: '' })} className={`${btnPrimary} flex items-center gap-1.5 whitespace-nowrap`}>
+            <Camera className="w-4 h-4" /> Save snapshot
+          </button>
           <button onClick={() => setConfirmDelete(true)} aria-label={`Delete ${row.ticker}`} title="Delete this stock"
             className="p-2 rounded-lg text-gray-600 hover:text-red-400 hover:bg-gray-800 transition-colors"><Trash2 className="w-4 h-4" /></button>
         </div>
@@ -135,6 +173,16 @@ export default function ValuationDetail() {
         </aside>
 
         <div className="lg:order-1 space-y-6 min-w-0">
+          {notice && <div className="px-4 py-2.5 bg-gray-900 border border-gray-800 rounded-lg text-sm text-gray-300 flex justify-between gap-3">{notice}<button aria-label="Dismiss" onClick={() => setNotice(null)} className="text-gray-600 hover:text-white">×</button></div>}
+          <div className="flex gap-1 p-1 bg-gray-900 border border-gray-800 rounded-xl w-fit" role="tablist">
+            {[['model', 'Model'], ['dd', 'Due diligence'], ['history', `History (${snaps.length})`]].map(([k, l]) => (
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+                className={`px-4 py-1.5 rounded-lg text-sm transition-colors ${tab === k ? 'bg-white/[0.08] text-white font-medium' : 'text-gray-500 hover:text-white'}`}>{l}</button>
+            ))}
+          </div>
+          {tab === 'dd' && <DdPanel dd={dd} onChange={editDd} />}
+          {tab === 'history' && <History snaps={snaps} onDelete={deleteSnapshot} />}
+          {tab === 'model' && <>
           <Card title="Market">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <label className="block">
@@ -215,8 +263,31 @@ export default function ValuationDetail() {
           <Card title="Sensitivity — fair value today">
             <SensitivityGrid out={out} inputs={inputs} onGrid={(key, arr) => edit((i) => { i.grid[key] = arr })} />
           </Card>
+          </>}
         </div>
       </div>
+      <Modal isOpen={!!snapForm} onClose={() => setSnapForm(null)} title={`Save snapshot — ${row.ticker}`} size="sm">
+        {snapForm && (
+          <form onSubmit={saveSnapshot} className="space-y-4">
+            <p className="text-xs text-gray-500">Freezes the model, every output and your DD notes exactly as they are now. Later edits never change it.</p>
+            <label className="block">
+              <span className="block text-xs text-gray-400 font-medium mb-1.5">Type</span>
+              <select value={snapForm.type} onChange={(e) => setSnapForm({ ...snapForm, type: e.target.value })} className={`${selectCls} w-full`}>
+                {SNAP_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-xs text-gray-400 font-medium mb-1.5">Note</span>
+              <input autoFocus maxLength={500} value={snapForm.note} onChange={(e) => setSnapForm({ ...snapForm, note: e.target.value })}
+                placeholder="e.g. Q4 26 beat, raised 2027 guide" className={`${selectCls} w-full`} />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setSnapForm(null)} className={btnGhost}>Cancel</button>
+              <button disabled={snapBusy} className={btnPrimary}>{snapBusy ? 'Saving…' : 'Save snapshot'}</button>
+            </div>
+          </form>
+        )}
+      </Modal>
       <ConfirmDialog isOpen={confirmDelete} onCancel={() => setConfirmDelete(false)} onConfirm={remove}
         title={`Delete ${row.ticker}?`} message="This deletes the model, notes and every snapshot for this stock. It can't be undone — set the status to Passed instead to keep the history." />
     </div>
