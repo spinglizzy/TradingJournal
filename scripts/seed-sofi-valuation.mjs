@@ -24,8 +24,8 @@ const inputs = cleanInputs({
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
 const { rows } = await pool.query(
-  `INSERT INTO valuations (user_id, ticker, name, status, inputs, price_updated_at, sort_order)
-   VALUES ($1, 'SOFI', 'SoFi Technologies', 'owned', $2, NOW(), 0)
+  `INSERT INTO valuations (user_id, ticker, cik, name, status, inputs, price_updated_at, sort_order)
+   VALUES ($1, 'SOFI', 1818874, 'SoFi Technologies', 'owned', $2, NOW(), 0)
    ON CONFLICT (user_id, ticker) DO NOTHING RETURNING id`, [userId, inputs])
 console.log(rows[0] ? `seeded SOFI → ${rows[0].id}` : 'SOFI already exists for this user — left alone')
 await pool.end()

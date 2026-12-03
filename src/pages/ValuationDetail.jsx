@@ -4,6 +4,8 @@ import { ArrowLeft, Trash2, Camera } from 'lucide-react'
 import Modal from '../components/ui/Modal.jsx'
 import History from '../components/valuations/History.jsx'
 import DdPanel from '../components/valuations/DdPanel.jsx'
+import SecPanel from '../components/valuations/SecPanel.jsx'
+import { fillActuals, ACTUAL_FIELDS } from '../../server/lib/secFacts.js'
 import { SNAP_TYPES } from '../lib/snapshots.js'
 import { btnPrimary, btnGhost } from '../components/dragon/format.js'
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
@@ -12,7 +14,7 @@ import { model, cleanDd, MIN_YEARS, MAX_YEARS } from '../../server/lib/valuation
 import LoadingSpinner from '../components/ui/LoadingSpinner.jsx'
 import { ErrorBox } from '../components/dragon/ui.jsx'
 import { Card, NumInput, SaveStatus } from '../components/valuations/parts.jsx'
-import { ago, isStale, STATUSES, usd } from '../components/valuations/format.js'
+import { ago, isStale, sPct, STATUSES, usd } from '../components/valuations/format.js'
 import ScenarioTable from '../components/valuations/ScenarioTable.jsx'
 import SensitivityGrid from '../components/valuations/SensitivityGrid.jsx'
 import { OutputsPanel, ProjectionTable } from '../components/valuations/Outputs.jsx'
@@ -76,12 +78,16 @@ export default function ValuationDetail() {
   const [snapBusy, setSnapBusy] = useState(false)
   const [notice, setNotice] = useState(null)
   const [error, setError] = useState(null)
+  const [sec, setSec] = useState(null)              // { cik, history, actuals } from the shared SEC cache
+  const [secBusy, setSecBusy] = useState(null)      // 'fetch' | 'check'
+  const [latestFiling, setLatestFiling] = useState(null)
 
   useEffect(() => {
     // A response that lands after this effect is gone (StrictMode's second run, a fast id change)
     // must not overwrite edits already made on screen.
     let live = true
     valuationsApi.get(id).then((r) => { if (live) { setRow(r); setInputs(r.inputs); setDd(cleanDd(r.dd)) } }, (err) => live && setError(err?.message || 'Failed to load'))
+    valuationsApi.sec(id).then((s) => live && setSec(s), () => live && setSec({ history: null, actuals: null }))   // a failed read still lets the user fetch
     valuationsApi.snapshots(id).then((s) => live && setSnaps(s), (err) => live && setError(err?.message || 'Failed to load snapshots'))
     return () => { live = false }
   }, [id])
@@ -119,6 +125,46 @@ export default function ValuationDetail() {
     } catch (err) { setSnapForm(null); setError(err?.message || 'Snapshot failed') }
     finally { setSnapBusy(false) }
   }
+  // SEC: the server refreshes its cache; the fill itself goes through autosave like any edit,
+  // so it can't race a keystroke. Manual numbers are never replaced (fillActuals).
+  async function fetchSec() {
+    setSecBusy('fetch')
+    try {
+      await flush()
+      const r = await valuationsApi.secFetch(id)
+      setRow((prev) => ({ ...prev, ...r.row, inputs: prev.inputs }))
+      setSec({ cik: r.cik, history: r.history, actuals: r.actuals })
+      setLatestFiling(r.latestFiling)
+      let filled = []
+      setInputs((prev) => {
+        const res = fillActuals(prev, r.actuals)
+        filled = res.filled
+        if (res.filled.length) queue({ inputs: res.inputs })
+        return res.inputs
+      })
+      const names = { revenue: 'revenue', net_income: 'net income', shares: 'diluted shares' }
+      setNotice(r.actuals
+        ? (filled.length ? `Pulled SEC filings. Filled FY${r.actuals.fy} ${filled.map((k) => names[k]).join(', ')} on the Model tab.`
+          : `Pulled SEC filings. Your typed actuals were kept — the SEC figures sit beside them on the Model tab.`)
+        : 'Pulled SEC filings, but there is no full fiscal year reported yet.')
+    } catch (err) { setNotice(err?.message || 'SEC fetch failed') }
+    finally { setSecBusy(null) }
+  }
+  async function checkSec() {
+    setSecBusy('check')
+    try {
+      const r = await valuationsApi.secCheck(id)
+      setRow((prev) => ({ ...prev, ...r.row, inputs: prev.inputs }))
+      setLatestFiling(r.latestFiling)
+      const f = r.latestFiling
+      setNotice(!f ? 'SEC lists no 10-K or 10-Q for this company.'
+        : !r.row.sec_fetched_at ? `Latest filing is a ${f.form} filed ${f.filed}. Fetch financials to pull it in.`
+        : r.row.has_new_filing ? `New ${f.form} filed ${f.filed}. Refresh from SEC to pull it in.`
+        : `No new filing. Latest is the ${f.form} filed ${f.filed}, already pulled.`)
+    } catch (err) { setNotice(err?.message || 'SEC check failed') }
+    finally { setSecBusy(null) }
+  }
+
   async function deleteSnapshot(s) {
     try { await valuationsApi.deleteSnapshot(id, s.id); setSnaps((list) => list.filter((x) => x.id !== s.id)) }
     catch (err) { setError(err?.message || 'Delete failed') }
@@ -129,6 +175,11 @@ export default function ValuationDetail() {
 
   const fyLabel = (v) => (v ? `FY${String(v).slice(-2)}` : '')
   const hist = [['revenue', 'Revenue', '$M'], ['net_income', 'Net income', '$M'], ['shares', 'Diluted shares', 'M']]
+  const sa = sec?.actuals
+  const sameFy = sa && (inputs.actual.fy === '' || Number(inputs.actual.fy) === sa.fy)
+  const takeSec = (f) => edit((i) => { i.actual[f] = { v: sa[f], src: 'sec' }; if (i.actual.fy === '') i.actual.fy = sa.fy })
+  const takeAllSec = () => edit((i) => { i.actual.fy = sa.fy; for (const f of ACTUAL_FIELDS) if (sa[f] != null) i.actual[f] = { v: sa[f], src: 'sec' } })
+  const num = (v) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })
 
   return (
     <div>
@@ -174,13 +225,16 @@ export default function ValuationDetail() {
 
         <div className="lg:order-1 space-y-6 min-w-0">
           {notice && <div className="px-4 py-2.5 bg-gray-900 border border-gray-800 rounded-lg text-sm text-gray-300 flex justify-between gap-3">{notice}<button aria-label="Dismiss" onClick={() => setNotice(null)} className="text-gray-600 hover:text-white">×</button></div>}
-          <div className="flex gap-1 p-1 bg-gray-900 border border-gray-800 rounded-xl w-fit" role="tablist">
-            {[['model', 'Model'], ['dd', 'Due diligence'], ['history', `History (${snaps.length})`]].map(([k, l]) => (
+          <div className="flex gap-1 p-1 bg-gray-900 border border-gray-800 rounded-xl w-fit max-w-full overflow-x-auto" role="tablist">
+            {[['model', 'Model'], ['dd', 'Due diligence'], ['sec', 'Financials'], ['history', `History (${snaps.length})`]].map(([k, l]) => (
               <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-                className={`px-4 py-1.5 rounded-lg text-sm transition-colors ${tab === k ? 'bg-white/[0.08] text-white font-medium' : 'text-gray-500 hover:text-white'}`}>{l}</button>
+                className={`px-4 py-1.5 rounded-lg text-sm transition-colors whitespace-nowrap ${tab === k ? 'bg-white/[0.08] text-white font-medium' : 'text-gray-500 hover:text-white'}`}>
+                {l}{k === 'sec' && row.has_new_filing && <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-amber-400 align-middle" aria-label="new filing" />}
+              </button>
             ))}
           </div>
           {tab === 'dd' && <DdPanel dd={dd} onChange={editDd} />}
+          {tab === 'sec' && <SecPanel row={row} sec={sec} busy={secBusy} latestFiling={latestFiling} onFetch={fetchSec} onCheck={checkSec} />}
           {tab === 'history' && <History snaps={snaps} onDelete={deleteSnapshot} />}
           {tab === 'model' && <>
           <Card title="Market">
@@ -236,6 +290,13 @@ export default function ValuationDetail() {
                           {/* Editing any number makes it manual — a fetch never overwrites a manual figure. */}
                           <NumInput aria-label={`Actual ${label}`} value={inputs.actual[f].v} onChange={(v) => edit((i) => { i.actual[f] = { v, src: 'manual' } })} />
                         </div>
+                        {sameFy && sa[f] != null && !(inputs.actual[f].v !== '' && Math.abs(Number(inputs.actual[f].v) - sa[f]) < 1e-9) && (
+                          <div className="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-gray-500 whitespace-nowrap">
+                            SEC {num(sa[f])}
+                            {inputs.actual[f].v !== '' && sa[f] !== 0 && <span className="text-amber-400">{sPct((Number(inputs.actual[f].v) - sa[f]) / Math.abs(sa[f]))}</span>}
+                            <button onClick={() => takeSec(f)} className="text-sky-400 hover:text-sky-300">Use SEC</button>
+                          </div>
+                        )}
                       </td>
                       <td className="py-1.5 px-1">
                         <NumInput aria-label={`Guide ${label}`} value={inputs.guide[f]} onChange={(v) => edit((i) => { i.guide[f] = v })} />
@@ -246,8 +307,14 @@ export default function ValuationDetail() {
               </table>
             </div>
             <p className="text-[11px] text-gray-600 mt-2">
-              Projections start from the {fyLabel(inputs.guide.fy) || 'guide-year'} diluted share count. Actuals will fill from SEC filings once that's built.
+              Projections start from the {fyLabel(inputs.guide.fy) || 'guide-year'} diluted share count. Actuals fill from the Financials tab (GAAP, as filed); typing a number makes it manual and a refresh won't touch it.
             </p>
+            {sa && !sameFy && (
+              <p className="text-[11px] text-gray-500 mt-1.5">
+                SEC’s latest full year is FY{sa.fy}; your actuals are FY{inputs.actual.fy}.{' '}
+                <button onClick={takeAllSec} className="text-sky-400 hover:text-sky-300">Use SEC FY{sa.fy} for all three</button>
+              </p>
+            )}
           </Card>
 
           <Card title="Scenarios">

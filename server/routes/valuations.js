@@ -1,8 +1,11 @@
+/* global process, Buffer -- server-only file; the repo eslint config is browser-scoped */
+import { timingSafeEqual } from 'node:crypto'
 import { Router } from 'express'
 import pool from '../db.js'
 import { defaultInputs, cleanInputs, cleanDd, model, ENGINE_VERSION } from '../lib/valuationEngine.js'
 import { bad, isDate } from '../lib/dragonValidate.js'
-import { lookupTicker } from '../lib/sec.js'
+import { lookupTicker, secFetch } from '../lib/sec.js'
+import { parseFacts, secHistory, secActuals, latestPeriodic } from '../lib/secFacts.js'
 
 /**
  * Valuations — per-stock DD model. Stores raw inputs only; every output is
@@ -147,4 +150,117 @@ router.delete('/:id/snapshots/:sid', async (req, res) => {
   res.json({ ok: true })
 })
 
+// ── SEC financials. sec_financials is a shared cache per CIK; each user's valuation keeps
+// its own last_seen_accn / has_new_filing. The server never writes model inputs from SEC:
+// the client applies fillActuals() and saves through its autosave, so the two can't race.
+const pad = (cik) => String(cik).padStart(10, '0')
+
+async function secView(cik) {
+  const { rows } = await pool.query(
+    `SELECT metric, fy, fp, period_start::text, period_end::text, form, value, tag, filed::text, accn, derived, superseded
+       FROM sec_financials WHERE cik = $1`, [cik])
+  const history = secHistory(rows)
+  return { cik, history, actuals: secActuals(history) }
+}
+
+/** Newest 10-K/10-Q for a CIK, recorded in sec_cik_checks. */
+async function checkCik(cik) {
+  const latest = latestPeriodic(await secFetch(`https://data.sec.gov/submissions/CIK${pad(cik)}.json`))
+  await pool.query(
+    `INSERT INTO sec_cik_checks (cik, last_checked_at, latest_accn, latest_filed, latest_form, error)
+     VALUES ($1, NOW(), $2, $3, $4, NULL)
+     ON CONFLICT (cik) DO UPDATE SET last_checked_at = NOW(), latest_accn = EXCLUDED.latest_accn,
+       latest_filed = EXCLUDED.latest_filed, latest_form = EXCLUDED.latest_form, error = NULL`,
+    [cik, latest?.accn ?? null, latest?.filed ?? null, latest?.form ?? null])
+  return latest
+}
+
+/** Flag every valuation of this CIK whose user has fetched before and hasn't seen this filing. */
+const flagNew = (cik, accn) => pool.query(
+  `UPDATE valuations SET has_new_filing = TRUE
+    WHERE cik = $1 AND last_seen_accn IS NOT NULL AND last_seen_accn IS DISTINCT FROM $2 AND NOT has_new_filing`, [cik, accn])
+
+const needCik = (v) => {
+  if (!v.cik) throw bad(`SEC has no company number (CIK) for ${v.ticker}, so there are no filings to fetch.`)
+  return v.cik
+}
+
+router.get('/:id/sec', async (req, res) => {
+  const v = await one(req.userId, req.params.id)
+  res.json(v.cik ? await secView(v.cik) : { cik: null, history: null, actuals: null })
+})
+
+router.post('/:id/sec/fetch', async (req, res) => {
+  const v = await one(req.userId, req.params.id)
+  const cik = needCik(v)
+  const facts = await secFetch(`https://data.sec.gov/api/xbrl/companyfacts/CIK${pad(cik)}.json`, { timeoutMs: 20_000 })
+    .catch((err) => { if (err.secStatus === 404) return null; throw err })
+  const rows = parseFacts(facts)
+  if (!rows.length) {
+    throw Object.assign(new Error(`SEC has no US-GAAP 10-K/10-Q figures for ${v.ticker}. Foreign companies filing 20-F (IFRS) aren't covered — enter the numbers by hand.`), { status: 422 })
+  }
+  const latest = await checkCik(cik)
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query('DELETE FROM sec_financials WHERE cik = $1', [cik])
+    await client.query(
+      `INSERT INTO sec_financials (cik, metric, fy, fp, period_start, period_end, form, value, tag, filed, accn, derived, superseded)
+       SELECT $1, x.metric, x.fy, x.fp, x.period_start, x.period_end, x.form, x.value, x.tag, x.filed, x.accn, x.derived, x.superseded
+         FROM jsonb_to_recordset($2::jsonb) AS x(metric text, fy int, fp text, period_start date, period_end date, form text,
+              value numeric, tag text, filed date, accn text, derived boolean, superseded boolean)`,
+      [cik, JSON.stringify(rows)])
+    await client.query('COMMIT')
+  } catch (err) { await client.query('ROLLBACK'); throw err } finally { client.release() }
+  const seen = latest?.accn ?? secHistory(rows).latest?.accn ?? null
+  const { rows: [row] } = await pool.query(
+    `UPDATE valuations SET sec_fetched_at = NOW(), last_seen_accn = $3, has_new_filing = FALSE
+      WHERE id = $1 AND user_id = $2 RETURNING ${COLS}`, [v.id, req.userId, seen])
+  await flagNew(cik, seen)   // other users holding this CIK learn about it too
+  res.json({ row, latestFiling: latest, ...(await secView(cik)) })
+})
+
+router.post('/:id/sec/check', async (req, res) => {
+  const v = await one(req.userId, req.params.id)
+  const latest = await checkCik(needCik(v))
+  if (latest) await flagNew(v.cik, latest.accn)
+  const { rows: [row] } = await pool.query(`SELECT ${COLS} FROM valuations WHERE id = $1 AND user_id = $2`, [v.id, req.userId])
+  res.json({ row, latestFiling: latest })
+})
+
 export default router
+
+/**
+ * Daily Vercel cron (vercel.json, 22:00 UTC): one submissions check per distinct CIK, oldest
+ * check first, inside a time budget. Whatever doesn't fit goes first on the next run.
+ * Vercel sends "Authorization: Bearer $CRON_SECRET". Mounted before requireAuth.
+ */
+const CRON_BUDGET_MS = 8000
+export async function secCron(req, res) {
+  const secret = process.env.CRON_SECRET
+  if (!secret) return res.status(503).json({ error: 'CRON_SECRET is not set.' })
+  const got = Buffer.from(String(req.headers.authorization ?? ''))
+  const want = Buffer.from(`Bearer ${secret}`)
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return res.status(401).json({ error: 'Unauthorized' })
+
+  const started = Date.now()
+  const { rows } = await pool.query(
+    `SELECT DISTINCT v.cik, c.last_checked_at FROM valuations v LEFT JOIN sec_cik_checks c ON c.cik = v.cik
+      WHERE v.cik IS NOT NULL ORDER BY c.last_checked_at NULLS FIRST, v.cik`)
+  let checked = 0, flagged = 0, failed = 0
+  for (const { cik } of rows) {
+    if (Date.now() - started > CRON_BUDGET_MS) break
+    try {
+      const latest = await checkCik(cik)
+      if (latest) flagged += (await flagNew(cik, latest.accn)).rowCount
+    } catch (err) {
+      failed++
+      await pool.query(
+        `INSERT INTO sec_cik_checks (cik, last_checked_at, error) VALUES ($1, NOW(), $2)
+         ON CONFLICT (cik) DO UPDATE SET last_checked_at = NOW(), error = EXCLUDED.error`, [cik, String(err.message).slice(0, 300)])
+      if (err.secStatus === 429 || err.status === 503) break   // SEC throttling us, or no User-Agent: stop, resume tomorrow
+    }
+    checked++
+  }
+  res.json({ ciks: rows.length, checked, flagged, failed, remaining: rows.length - checked })
+}
