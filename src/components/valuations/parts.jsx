@@ -51,16 +51,17 @@ export function NumInput({ value, onChange, pct, dp, prefix, suffix, className =
  * Sideways-scrolling table wrapper: a fade on the right edge while there's more
  * to see. Give the table's first cells `stickyCol` so labels stay put.
  */
-export function ScrollX({ children, className = '' }) {
+export function ScrollX({ children, className = '', startAtEnd = false }) {
   const ref = useRef(null)
   const [more, setMore] = useState(false)
   useEffect(() => {
     const el = ref.current
     const check = () => setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 2)
+    if (startAtEnd) el.scrollLeft = el.scrollWidth   // newest period on the right: show it first on a phone
     const ro = new ResizeObserver(check)
     ro.observe(el); el.addEventListener('scroll', check, { passive: true })
     return () => { ro.disconnect(); el.removeEventListener('scroll', check) }
-  }, [])
+  }, [startAtEnd])
   return (
     <div className={`relative ${className}`}>
       <div ref={ref} className="overflow-x-auto">{children}</div>

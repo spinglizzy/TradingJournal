@@ -23,7 +23,7 @@ import importExportRouter from './routes/importexport.js'
 import alpacaRouter       from './routes/alpaca.js'
 import wheelRouter        from './routes/wheel.js'
 import dragonRouter       from './routes/dragon.js'
-import valuationsRouter   from './routes/valuations.js'
+import valuationsRouter, { secCron } from './routes/valuations.js'
 import gateRouter         from './routes/gate.js'
 
 const app = express()
@@ -51,6 +51,9 @@ app.use('/api',        rateLimit({ windowMs: 60_000, max: 300 }))
 // OAuth callback routes must be BEFORE requireAuth — the broker's server calls
 // these redirects, not the user's browser, so there's no Supabase JWT present
 app.use('/api/oauth', oauthRouter)
+
+// Vercel cron (vercel.json): no user, authorised by CRON_SECRET inside the handler
+app.get('/api/cron/sec-filings', secCron)
 
 app.use(requireAuth)
 
