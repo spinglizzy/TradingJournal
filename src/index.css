@@ -378,3 +378,10 @@
 [data-theme="light"] ::-webkit-scrollbar-thumb { background: var(--color-border); }
 
 [data-theme="light"] body { background-color: var(--color-base); color: var(--color-text-primary); }
+
+/* Valuations: sticky table columns + scroll fade need an OPAQUE card colour —
+   liquid-dark's .bg-gray-900 is 75% transparent, so numbers would show through. */
+.vt-solid { background-color: var(--color-card); }
+.vt-fade  { background: linear-gradient(to left, var(--color-card), transparent); }
+[data-theme-name="liquid-dark"] .vt-solid { background-color: #0e0e0e; }
+[data-theme-name="liquid-dark"] .vt-fade  { background: linear-gradient(to left, #0e0e0e, transparent); }

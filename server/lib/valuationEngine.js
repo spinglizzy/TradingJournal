@@ -30,6 +30,30 @@ export function defaultInputs() {
   }
 }
 
+const SCEN_KEYS = ['rev1', 'm1', 'g', 'mT', 'dil', 'pe']
+// A number, or '' for a blank field. Anything else off the wire becomes blank.
+const n = (v) => {
+  if (v === '' || v == null) return ''
+  const x = typeof v === 'number' ? v : typeof v === 'string' && /^\s*-?(\d+\.?\d*|\.\d+)\s*$/.test(v) ? Number(v) : NaN
+  return Number.isFinite(x) && Math.abs(x) <= 1e12 ? x : ''
+}
+const list = (a, fallback) => (Array.isArray(a) && a.length >= 1 && a.length <= 10 ? a.map(n) : fallback)
+
+/** Whitelist the inputs shape so only what the engine reads is ever stored. */
+export function cleanInputs(raw) {
+  const d = defaultInputs()
+  const i = raw && typeof raw === 'object' ? raw : {}
+  const hist = (h = {}) => ({ v: n(h?.v), src: h?.src === 'sec' ? 'sec' : 'manual' })
+  return {
+    price: n(i.price), discount: n(i.discount), years: n(i.years),
+    scenario: SCENARIOS.includes(i.scenario) ? i.scenario : 'base',
+    actual: { fy: n(i.actual?.fy), revenue: hist(i.actual?.revenue), net_income: hist(i.actual?.net_income), shares: hist(i.actual?.shares) },
+    guide: { fy: n(i.guide?.fy), revenue: n(i.guide?.revenue), net_income: n(i.guide?.net_income), shares: n(i.guide?.shares) },
+    scenarios: Object.fromEntries(SCENARIOS.map((k) => [k, Object.fromEntries(SCEN_KEYS.map((f) => [f, n(i.scenarios?.[k]?.[f])]))])),
+    grid: { margins: list(i.grid?.margins, d.grid.margins), pes: list(i.grid?.pes, d.grid.pes) },
+  }
+}
+
 /** Year-by-year projection for one scenario. `over` replaces scenario fields (grid cells). */
 export function project(inputs, key, over = {}) {
   const s = { ...inputs.scenarios?.[key], ...over }
