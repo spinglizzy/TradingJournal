@@ -19,3 +19,11 @@ export const isStale = (ts) => !!ts && Date.now() - new Date(ts).getTime() > 7 *
 
 /** First column of a sideways-scrolling table: stays put. Background hides what slides under it. */
 export const stickyCol = 'sticky left-0 z-10 vt-solid'
+
+export const STATUSES = [['researching', 'Researching'], ['watching', 'Watching'], ['owned', 'Owned'], ['passed', 'Passed']]
+export const STATUS_STYLE = {
+  researching: 'bg-indigo-500/15 text-indigo-300',
+  watching: 'bg-amber-500/15 text-amber-300',
+  owned: 'bg-emerald-500/15 text-emerald-300',
+  passed: 'bg-gray-800 text-gray-500',
+}

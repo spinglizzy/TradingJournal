@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, Trash2 } from 'lucide-react'
+import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { valuationsApi } from '../api/valuations.js'
 import { model, MIN_YEARS, MAX_YEARS } from '../../server/lib/valuationEngine.js'
 import LoadingSpinner from '../components/ui/LoadingSpinner.jsx'
 import { ErrorBox } from '../components/dragon/ui.jsx'
 import { Card, NumInput, SaveStatus } from '../components/valuations/parts.jsx'
-import { ago, isStale } from '../components/valuations/format.js'
+import { ago, isStale, STATUSES } from '../components/valuations/format.js'
 import ScenarioTable from '../components/valuations/ScenarioTable.jsx'
 import SensitivityGrid from '../components/valuations/SensitivityGrid.jsx'
 import { OutputsPanel, ProjectionTable } from '../components/valuations/Outputs.jsx'
 
 const SAVE_DELAY = 800
-const STATUSES = [['researching', 'Researching'], ['watching', 'Watching'], ['owned', 'Owned'], ['passed', 'Passed']]
 const selectCls = 'bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1.5 text-sm text-white focus:outline-none focus:border-indigo-500'
 
 /** Debounced autosave: edits merge into one pending patch; saves run one at a time, in order. */
@@ -53,7 +53,10 @@ function useAutosave(id, onSaved) {
     return () => { window.removeEventListener('beforeunload', warn); flush() }   // leaving the page saves
   }, [flush])
 
-  return { save, queue, flush }
+  // Drop unsaved edits (used before deleting the stock, so nothing is sent to a row that's gone).
+  const cancel = useCallback(() => { clearTimeout(timer.current); pending.current = {} }, [])
+
+  return { save, queue, flush, cancel }
 }
 
 export default function ValuationDetail() {
@@ -67,7 +70,14 @@ export default function ValuationDetail() {
   }, [id])
 
   const onSaved = useCallback((r) => setRow((prev) => ({ ...prev, price_updated_at: r.price_updated_at, updated_at: r.updated_at })), [])
-  const { save, queue, flush } = useAutosave(id, onSaved)
+  const { save, queue, flush, cancel } = useAutosave(id, onSaved)
+  const navigate = useNavigate()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  async function remove() {
+    cancel()
+    try { await valuationsApi.remove(id); navigate('/valuations') }
+    catch (err) { setConfirmDelete(false); setError(err?.message || 'Delete failed') }
+  }
 
   const out = useMemo(() => (inputs ? model(inputs) : null), [inputs])
 
@@ -113,6 +123,8 @@ export default function ValuationDetail() {
             <input type="date" value={row.next_earnings_date ?? ''} onChange={(e) => meta({ next_earnings_date: e.target.value || null })} className={selectCls} />
           </label>
           <div className="w-28 text-right"><SaveStatus {...save} onRetry={flush} /></div>
+          <button onClick={() => setConfirmDelete(true)} aria-label={`Delete ${row.ticker}`} title="Delete this stock"
+            className="p-2 rounded-lg text-gray-600 hover:text-red-400 hover:bg-gray-800 transition-colors"><Trash2 className="w-4 h-4" /></button>
         </div>
       </div>
 
@@ -205,6 +217,8 @@ export default function ValuationDetail() {
           </Card>
         </div>
       </div>
+      <ConfirmDialog isOpen={confirmDelete} onCancel={() => setConfirmDelete(false)} onConfirm={remove}
+        title={`Delete ${row.ticker}?`} message="This deletes the model, notes and every snapshot for this stock. It can't be undone — set the status to Passed instead to keep the history." />
     </div>
   )
 }

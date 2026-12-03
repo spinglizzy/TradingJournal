@@ -7,4 +7,5 @@ export const valuationsApi = {
   create:  (body)     => api.post('/valuations', body),          // { ticker, name? }
   update:  (id, body) => api.put(`/valuations/${id}`, body),     // { inputs?, name?, status?, conviction?, next_earnings_date? }
   remove:  (id)       => api.delete(`/valuations/${id}`),
+  reorder: (ids)      => api.put('/valuations/order', { ids }),
 }
