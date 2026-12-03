@@ -5,7 +5,7 @@
  * The SOFI seed is Sam's spreadsheet; its expected outputs are the spec.
  */
 import assert from 'node:assert/strict'
-import { model, project, fairValue, clampYears, defaultInputs, ENGINE_VERSION } from './server/lib/valuationEngine.js'
+import { model, project, fairValue, clampYears, defaultInputs, cleanInputs, ENGINE_VERSION } from './server/lib/valuationEngine.js'
 
 const SOFI = {
   ...defaultInputs(),
@@ -94,6 +94,19 @@ t('blank or bad inputs give nulls, never NaN or a throw', () => {
 t('string inputs (straight from form fields) give the same answer', () => {
   const s = JSON.parse(JSON.stringify(SOFI, (k, v) => (typeof v === 'number' ? String(v) : v)))
   near(model(s).fairValue, m.fairValue, 1e-9, 'strings')
+})
+
+t('cleanInputs keeps only the engine shape and plain numbers', () => {
+  near(model(cleanInputs(SOFI)).fairValue, m.fairValue, 1e-12, 'round trip')
+  const c = cleanInputs({ price: '0x10', discount: [5], years: true, scenario: 'evil', extra: 'x',
+    actual: { revenue: { v: '12', src: 'hacked' } }, scenarios: { base: { pe: '1e400', rev1: ' 7 ' }, worst: {} },
+    grid: { margins: 'nope', pes: Array(50).fill(1) } })
+  assert.equal(c.price, ''); assert.equal(c.discount, ''); assert.equal(c.years, ''); assert.equal(c.scenario, 'base')
+  assert.equal(c.extra, undefined); assert.equal(c.scenarios.worst, undefined)
+  assert.deepEqual(c.actual.revenue, { v: 12, src: 'manual' })
+  assert.equal(c.scenarios.base.pe, ''); assert.equal(c.scenarios.base.rev1, 7)
+  assert.deepEqual(c.grid, defaultInputs().grid)
+  assert.deepEqual(cleanInputs(null), cleanInputs({}))
 })
 
 console.log(`\n${n} passed`)

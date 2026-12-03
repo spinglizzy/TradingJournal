@@ -70,6 +70,9 @@ The Vite dev server proxies `/api/*` and `/uploads/*` to `http://localhost:3001`
 ### Valuations (`/valuations`) — per-stock DD model
 - `server/lib/valuationEngine.js` is the pure model, imported by the client (live recalc) and the server (snapshot outputs are the server re-run only; any client outputs are ignored). Same split as `gateVerdict.js`. Bump `ENGINE_VERSION` on any formula change; snapshots store it.
 - Units: $ millions and millions of shares. Projection runs guide FY+1 … +years; `years` is clamped 3–10 and drives the table, the bear/base/bull closed-form values and the sensitivity grid alike. Margin glides linearly year 1 → year n; shares compound from the guide count. Blank or bad inputs give null, never NaN.
+- **Feature flag:** `VALUATIONS_USERS` (server env, comma-separated Supabase user ids). `GET /api/valuations/enabled` tells TopNav whether to show the tab; every other valuations route 404s for anyone not listed. Unset = hidden for everyone. Remove the flag once steps 3–5 ship.
+- Autosave: inputs/meta edits merge into one pending patch, sent ~800 ms after the last keystroke, one request at a time, flushed on leaving the page. `cleanInputs()` (in the engine) whitelists the inputs shape on every PUT. `price_updated_at` moves only when `inputs.price` changes.
+- `scripts/seed-sofi-valuation.mjs <user_id>` seeds the SOFI model (no-op if present); run for Sam 2026-12-03.
 - `valuation-tests.mjs` holds Sam's SOFI spreadsheet: 2027 EPS 0.90, 2031 EPS 2.22, FV 9.95 / 25.20 / 46.99.
 
 ### Pre-Entry Gate (a widget in the premarket plan)
@@ -122,6 +125,8 @@ VITE_SUPABASE_ANON_KEY     # Supabase anon/public key (frontend)
 SUPABASE_SERVICE_ROLE_KEY  # Supabase service role key (backend only — never expose to client)
 DATABASE_URL               # PostgreSQL connection string (Supabase pooler)
 PORT                       # Express port, defaults to 3001
+SEC_USER_AGENT             # "PulseJournal <contact email>" — SEC EDGAR requires it (server only)
+VALUATIONS_USERS           # Valuations tab feature flag: user ids that can see it
 FINNHUB_API_KEY            # Dragon auto prices (server only — Vercel env + .env; never sent to the browser)
 ```
 

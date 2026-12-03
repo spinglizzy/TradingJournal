@@ -28,6 +28,8 @@ const Settings        = lazy(() => import('./pages/Settings.jsx'))
 const Calculator      = lazy(() => import('./pages/Calculator.jsx'))
 const Wheel           = lazy(() => import('./pages/Wheel.jsx'))
 const Dragon          = lazy(() => import('./pages/Dragon.jsx'))
+const Valuations      = lazy(() => import('./pages/Valuations.jsx'))
+const ValuationDetail = lazy(() => import('./pages/ValuationDetail.jsx'))
 
 const PageLoader = () => (
   <div className="min-h-screen bg-gray-950 flex items-center justify-center">
@@ -51,6 +53,8 @@ const router = createBrowserRouter([
       { path: '/trades/:id/edit',    element: <TradeFormPage /> },
       { path: '/wheel',              element: <Wheel /> },
       { path: '/dragon',             element: <Dragon /> },
+      { path: '/valuations',         element: <Valuations /> },
+      { path: '/valuations/:id',     element: <ValuationDetail /> },
       { path: '/analytics',          element: <Analytics /> },
       { path: '/journal',            element: <Journal /> },
       { path: '/psychology',         element: <Psychology /> },

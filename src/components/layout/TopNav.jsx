@@ -5,6 +5,7 @@ import { ChevronDown, Settings, LogOut, User } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useAuth } from '../../contexts/AuthContext.jsx'
 import { PulseJournalLogo } from '../ui/PulseJournalLogo.jsx'
+import { valuationsApi } from '../../api/valuations.js'
 
 const mainLinks = [
   { to: '/dashboard',  label: 'Dashboard',  end: true },
@@ -34,6 +35,16 @@ export default function TopNav() {
   const location  = useLocation()
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+
+  // Valuations is behind a server-side flag (VALUATIONS_USERS) until it's finished.
+  const [showValuations, setShowValuations] = useState(false)
+  useEffect(() => {
+    if (!user) return
+    valuationsApi.enabled().then(r => setShowValuations(!!r?.enabled), () => setShowValuations(false))
+  }, [user])
+  const links = showValuations
+    ? mainLinks.flatMap(l => (l.to === '/dragon' ? [l, { to: '/valuations', label: 'Valuations' }] : [l]))
+    : mainLinks
 
   const isLinkActive = (to, end) => {
     if (end) return location.pathname === to
@@ -100,7 +111,7 @@ export default function TopNav() {
         <div className="w-px h-4 bg-white/10 mx-1 flex-shrink-0" />
 
         {/* Main nav links */}
-        {mainLinks.map(link => {
+        {links.map(link => {
           const active = isLinkActive(link.to, link.end)
           return (
             <button
@@ -312,7 +323,7 @@ export default function TopNav() {
               boxShadow:    '0 16px 48px rgba(0,0,0,0.7)',
             }}
           >
-            {[...mainLinks, ...moreLinks].map(link => (
+            {[...links, ...moreLinks].map(link => (
               <button
                 key={link.to}
                 type="button"
