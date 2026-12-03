@@ -5,13 +5,13 @@ import { ChevronDown, Settings, LogOut, User } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useAuth } from '../../contexts/AuthContext.jsx'
 import { PulseJournalLogo } from '../ui/PulseJournalLogo.jsx'
-import { valuationsApi } from '../../api/valuations.js'
 
 const mainLinks = [
   { to: '/dashboard',  label: 'Dashboard',  end: true },
   { to: '/trades',     label: 'Trades' },
   { to: '/wheel',      label: 'Wheel' },
   { to: '/dragon',     label: 'Dragon' },
+  { to: '/valuations', label: 'Valuations' },
   { to: '/analytics',  label: 'Analytics' },
   { to: '/journal',    label: 'Journal' },
   { to: '/playbook',   label: 'Playbook' },
@@ -36,15 +36,7 @@ export default function TopNav() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
 
-  // Valuations is behind a server-side flag (VALUATIONS_USERS) until it's finished.
-  const [showValuations, setShowValuations] = useState(false)
-  useEffect(() => {
-    if (!user) return
-    valuationsApi.enabled().then(r => setShowValuations(!!r?.enabled), () => setShowValuations(false))
-  }, [user])
-  const links = showValuations
-    ? mainLinks.flatMap(l => (l.to === '/dragon' ? [l, { to: '/valuations', label: 'Valuations' }] : [l]))
-    : mainLinks
+  const links = mainLinks
 
   const isLinkActive = (to, end) => {
     if (end) return location.pathname === to

@@ -1,7 +1,6 @@
 import { api } from './client.js'
 
 export const valuationsApi = {
-  enabled: ()         => api.get('/valuations/enabled'),
   list:    ()         => api.get('/valuations'),
   get:     (id)       => api.get(`/valuations/${id}`),
   create:  (body)     => api.post('/valuations', body),          // { ticker, name? }

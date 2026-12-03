@@ -1,4 +1,3 @@
-/* global process -- server-only file; the repo eslint config is browser-scoped */
 import { Router } from 'express'
 import pool from '../db.js'
 import { defaultInputs, cleanInputs, cleanDd, model, ENGINE_VERSION } from '../lib/valuationEngine.js'
@@ -10,12 +9,6 @@ import { lookupTicker } from '../lib/sec.js'
  * derived by valuationEngine.js (client live, server for snapshots).
  */
 const router = Router()
-
-/** Feature flag: comma-separated Supabase user ids. Unset = nobody sees the tab. */
-const allowed = (userId) => (process.env.VALUATIONS_USERS || '').split(',').map((s) => s.trim()).includes(userId)
-
-router.get('/enabled', (req, res) => res.json({ enabled: allowed(req.userId) }))
-router.use((req, _res, next) => next(allowed(req.userId) ? undefined : Object.assign(new Error('Not found'), { status: 404 })))
 
 router.param('id', (_req, _res, next, id) =>
   next(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? undefined : bad('Not a valid id')))
