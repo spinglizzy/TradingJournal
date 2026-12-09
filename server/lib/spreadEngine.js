@@ -15,8 +15,6 @@ export const EXIT_REASONS = {
   level_touch: 'Level touch', time_stop: 'Time stop', target: 'Target',
   expired_worthless: 'Expired worthless', expired_itm: 'Expired ITM', rolled: 'Rolled',
 }
-export const INDEX_CUTOFF = '10:30'
-export const EXPIRY_CLOSE = '16:00'
 
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v))
 
@@ -58,19 +56,17 @@ export function geometry({ side, type, short, long, entry, contracts }) {
   }
 }
 
-const mins = (date, time) => {
-  if (!date || !/^\d{1,2}:\d{2}$/.test(time ?? '')) return null
-  const [y, m, d] = date.split('-').map(Number)
-  const [h, mi] = time.split(':').map(Number)
-  // shortcut: both times are NY wall clock, so a hold spanning a DST change is off by an hour; fine for spreads held days, not weeks
-  return Date.UTC(y, m - 1, d) / 60000 + h * 60 + mi
+// Whole calendar days between two 'YYYY-MM-DD' dates. Spreads carry no times (Sam, 2026-12-09).
+const days = (from, to) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? '')) return null
+  return Math.round((Date.parse(to) - Date.parse(from)) / 86400000)
 }
 
 /**
  * Everything derived about one spread trade. Input is the trade row shape:
- *   spread_side, option_type, strike, long_strike, contracts, fees, ticker, date, entry_time,
+ *   spread_side, option_type, strike, long_strike, contracts, fees, ticker, date,
  *   pnl_mode ('net'|'legs'|'direct'), entry_price | entry_legs {short,long}, direct_pnl,
- *   spread_exits [{contracts, price | short,long, kind?, date, time}], settlement_price, expiry
+ *   spread_exits [{contracts, price | short,long, kind?, date}], settlement_price, expiry
  * An exit `kind` of 'expired_worthless' or 'expired_itm' is priced here, never from the client.
  * Returns { errors, warnings, flags, ...figures }; errors mean "do not save".
  */
@@ -125,7 +121,7 @@ export function computeSpread(t) {
   out.exits = exits
   out.contracts_closed = closed
   out.exit_date = isClosed ? (last?.date || t.exit_date || t.date) : null
-  out.exit_time = isClosed ? (last?.time || null) : null
+  out.exit_time = null
 
   if (mode === 'direct') {
     out.exit_price = null
@@ -145,13 +141,12 @@ export function computeSpread(t) {
     if (out.pnl < -(g.max_loss + fees) - 0.005) warnings.push('P&L is below the max loss — check for a typo or a sign error')
   }
 
-  const a = mins(t.date, t.entry_time), b = isClosed ? mins(out.exit_date, out.exit_time) : null
-  out.hold_minutes = a != null && b != null ? b - a : null
-  if (out.hold_minutes != null && out.hold_minutes < 0) warnings.push('Exit time is before the entry time')
+  out.hold_days = isClosed ? days(t.date, out.exit_date) : null
+  if (out.hold_days != null && out.hold_days < 0) warnings.push('Close date is before the entry date')
 
-  if (INDEX_UNDERLYINGS.includes(String(t.ticker ?? '').toUpperCase()) && isClosed && out.exit_time &&
-      (out.exit_date !== t.date || out.exit_time > INDEX_CUTOFF)) {
-    flags.push('Held past 10:30 NY')
+  // Without times only an overnight hold can be seen, and it is always past 10:30 NY.
+  if (INDEX_UNDERLYINGS.includes(String(t.ticker ?? '').toUpperCase()) && out.hold_days > 0) {
+    flags.push('Held overnight')
   }
   return { errors, warnings, flags, ...out }
 }
@@ -162,7 +157,7 @@ export function expiryPreview(t, kind) {
   if (remaining <= 0) return null
   const r = computeSpread({
     ...t, pnl_mode: t.pnl_mode === 'direct' ? 'net' : t.pnl_mode,
-    spread_exits: [...(t.spread_exits ?? []), { contracts: remaining, kind, date: t.expiry, time: EXPIRY_CLOSE }],
+    spread_exits: [...(t.spread_exits ?? []), { contracts: remaining, kind, date: t.expiry }],
   })
   return r.errors.length ? null : r
 }

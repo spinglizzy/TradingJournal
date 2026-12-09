@@ -1,6 +1,7 @@
 import { Plus, Trash2, AlertTriangle, Clock } from 'lucide-react'
 import { Field, inputCls } from './formBits.jsx'
-import { computeSpread, expiryPreview, EXIT_REASONS, EXPIRY_CLOSE } from '../../../server/lib/spreadEngine.js'
+import { computeSpread, expiryPreview, EXIT_REASONS } from '../../../server/lib/spreadEngine.js'
+import { DatePicker } from '../ui/DatePicker.jsx'
 import { spreadPayload } from '../../lib/spreadForm.js'
 
 const STRUCTURES = [
@@ -11,7 +12,7 @@ const MODES = [['net', 'Net price'], ['legs', 'Leg prices'], ['direct', 'Direct 
 const SETUPS = ['Index daily', 'Swing setup']
 const money = (v) => (v == null ? '—' : `${v < 0 ? '−' : v > 0 ? '+' : ''}$${Math.abs(v).toFixed(2)}`)
 const plain = (v) => (v == null ? '—' : `$${v.toFixed(2)}`)
-const fmtHold = (m) => (m == null ? '—' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${(m / 1440).toFixed(1)}d`)
+const fmtHold = (d) => (d == null ? '—' : d === 0 ? 'Same day' : `${d}d`)
 
 export default function SpreadFields({ value: s, onChange, ticker, date, zeroConfirm, onZeroConfirm }) {
   const set = (patch) => onChange({ ...s, ...patch })
@@ -29,7 +30,7 @@ export default function SpreadFields({ value: s, onChange, ticker, date, zeroCon
   function applyExpiry(kind) {
     set({
       exit_reason: kind,
-      spread_exits: [...s.spread_exits, { contracts: remaining, kind, date: s.expiry || date, time: EXPIRY_CLOSE, price: '' }],
+      spread_exits: [...s.spread_exits, { contracts: remaining, kind, date: s.expiry || date, price: '' }],
     })
   }
 
@@ -43,7 +44,7 @@ export default function SpreadFields({ value: s, onChange, ticker, date, zeroCon
           </select>
         </Field>
         <Field label="Expiry">
-          <input type="date" value={s.expiry} onChange={(e) => set({ expiry: e.target.value })} className={inputCls} />
+          <DatePicker value={s.expiry} onChange={(v) => set({ expiry: v })} placeholder="Pick expiry" ariaLabel="Expiry" />
         </Field>
         <Field label="Cash-settled">
           <select value={cashSettled ? 'yes' : 'no'} onChange={(e) => set({ cash_settled: e.target.value === 'yes' })} className={inputCls}>
@@ -58,9 +59,6 @@ export default function SpreadFields({ value: s, onChange, ticker, date, zeroCon
         </Field>
         <Field label="Contracts">
           <input type="number" step="1" min="1" inputMode="numeric" value={s.contracts} onChange={(e) => set({ contracts: e.target.value })} className={inputCls} />
-        </Field>
-        <Field label="Entry time (NY)">
-          <input type="time" value={s.entry_time} onChange={(e) => set({ entry_time: e.target.value })} className={inputCls} />
         </Field>
         <Field label="Fees" optional>
           <input type="number" step="0.01" inputMode="decimal" value={s.fees} onChange={(e) => set({ fees: e.target.value })} className={inputCls} />
@@ -117,7 +115,7 @@ export default function SpreadFields({ value: s, onChange, ticker, date, zeroCon
       <div className="space-y-2">
         <div className="text-xs text-gray-400 font-medium">{direct ? 'Exit' : `Closes${s.spread_exits.length > 1 ? ' (partial)' : ''}`}</div>
         {s.spread_exits.map((x, i) => (
-          <div key={i} className="grid grid-cols-2 sm:grid-cols-[70px_1fr_1fr_1fr_100px_32px] gap-2 items-end">
+          <div key={i} className="grid grid-cols-2 sm:grid-cols-[70px_1fr_1fr_1.3fr_32px] gap-2 items-end">
             {!direct && (
               <Field label="Qty"><input type="number" step="1" min="1" inputMode="numeric" value={x.contracts} onChange={(e) => setExit(i, { contracts: e.target.value })} className={inputCls} /></Field>
             )}
@@ -135,17 +133,16 @@ export default function SpreadFields({ value: s, onChange, ticker, date, zeroCon
                 </Field>
               </div>
             )}
-            <Field label="Date"><input type="date" value={x.date ?? ''} onChange={(e) => setExit(i, { date: e.target.value })} className={inputCls} /></Field>
-            <Field label="Time (NY)"><input type="time" value={x.time ?? ''} onChange={(e) => setExit(i, { time: e.target.value })} className={inputCls} /></Field>
+            <Field label="Date"><DatePicker value={x.date ?? ''} onChange={(v) => setExit(i, { date: v })} ariaLabel={`Close ${i + 1} date`} /></Field>
             <button type="button" aria-label="Remove close" onClick={() => set({ spread_exits: s.spread_exits.filter((_, j) => j !== i) })}
               className="h-9 flex items-center justify-center text-gray-500 hover:text-red-400"><Trash2 className="w-4 h-4" /></button>
           </div>
         ))}
         <div className="flex flex-wrap gap-2">
           {(direct ? s.spread_exits.length === 0 : remaining > 0) && (
-            <button type="button" onClick={() => set({ spread_exits: [...s.spread_exits, { contracts: direct ? s.contracts : remaining, price: '', date, time: '' }] })}
+            <button type="button" onClick={() => set({ spread_exits: [...s.spread_exits, { contracts: direct ? s.contracts : remaining, price: '', date }] })}
               className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:bg-gray-700">
-              <Plus className="w-3.5 h-3.5" /> {direct ? 'Add exit date/time' : s.spread_exits.length ? `Close remaining ${remaining}` : 'Add close'}
+              <Plus className="w-3.5 h-3.5" /> {direct ? 'Add exit date' : s.spread_exits.length ? `Close remaining ${remaining}` : 'Add close'}
             </button>
           )}
           {!direct && remaining > 0 && worthless && (
@@ -199,7 +196,7 @@ export default function SpreadFields({ value: s, onChange, ticker, date, zeroCon
                 ['Breakeven', r.breakeven.toFixed(2)], ['Return on risk', `${(r.return_on_risk * 100).toFixed(1)}%`],
                 ['P&L', r.pnl != null ? money(r.pnl) : r.realised_so_far ? `${money(r.realised_so_far)} so far` : 'open'],
                 ['% of max loss', r.pnl_percent != null ? `${r.pnl_percent.toFixed(1)}%` : '—'],
-                ['R', r.r_multiple != null ? `${r.r_multiple.toFixed(2)}R` : '—'], ['Hold', fmtHold(r.hold_minutes)],
+                ['R', r.r_multiple != null ? `${r.r_multiple.toFixed(2)}R` : '—'], ['Hold', fmtHold(r.hold_days)],
               ].map(([l, v]) => (
                 <div key={l}><div className="text-gray-500">{l}</div><div className="font-mono text-gray-200">{v}</div></div>
               ))}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Trash2, Camera } from 'lucide-react'
+import { DatePicker } from '../components/ui/DatePicker.jsx'
 import Modal from '../components/ui/Modal.jsx'
 import History from '../components/valuations/History.jsx'
 import DdPanel from '../components/valuations/DdPanel.jsx'
@@ -204,10 +205,10 @@ export default function ValuationDetail() {
                 className={`w-7 h-7 rounded-md text-xs font-mono transition-colors ${row.conviction >= c ? 'bg-indigo-600 text-white' : 'bg-gray-800 text-gray-500 hover:text-white'}`}>{c}</button>
             ))}
           </div>
-          <label className="flex items-center gap-2 text-[11px] text-gray-500">
+          <div className="flex items-center gap-2 text-[11px] text-gray-500">
             Next earnings
-            <input type="date" value={row.next_earnings_date ?? ''} onChange={(e) => meta({ next_earnings_date: e.target.value || null })} className={selectCls} />
-          </label>
+            <DatePicker compact clearable ariaLabel="Next earnings date" value={row.next_earnings_date ?? ''} onChange={(v) => meta({ next_earnings_date: v || null })} placeholder="Not set" className="w-44" />
+          </div>
           <div className="w-28 text-right"><SaveStatus {...save} onRetry={flush} /></div>
           <button onClick={() => setSnapForm({ type: 'earnings', note: '' })} className={`${btnPrimary} flex items-center gap-1.5 whitespace-nowrap`}>
             <Camera className="w-4 h-4" /> Save snapshot

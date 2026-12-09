@@ -5,7 +5,7 @@ import { PaperBadge } from '../ui/ScopeToggle.jsx'
 import { computeSpread, structureLabel, EXIT_REASONS, chainTotal } from '../../../server/lib/spreadEngine.js'
 
 const money = (v) => (v == null ? '—' : `${v < 0 ? '−' : v > 0 ? '+' : ''}$${Math.abs(v).toFixed(2)}`)
-const fmtHold = (m) => (m == null ? '—' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${(m / 1440).toFixed(1)}d`)
+const fmtHold = (d) => (d == null ? '—' : d === 0 ? 'Same day' : `${d}d`)
 
 /** Spread figures, closes and the roll chain on the trade detail page. */
 export default function SpreadPanel({ trade }) {
@@ -27,8 +27,7 @@ export default function SpreadPanel({ trade }) {
     ['Return on risk', r.return_on_risk != null ? `${(r.return_on_risk * 100).toFixed(1)}%` : '—'],
     ['% of max loss', trade.pnl_percent != null ? `${trade.pnl_percent.toFixed(1)}%` : '—'],
     ['R', trade.r_multiple != null ? `${trade.r_multiple.toFixed(2)}R` : '—'],
-    ['Entry → exit (NY)', `${trade.entry_time ?? '?'} → ${trade.exit_time ?? (trade.status === 'open' ? 'open' : '?')}`],
-    ['Hold', fmtHold(r.hold_minutes)], ['Cash-settled', trade.cash_settled ? 'Yes' : 'No'],
+    ['Hold', fmtHold(r.hold_days)], ['Cash-settled', trade.cash_settled ? 'Yes' : 'No'],
     ['Exit reason', EXIT_REASONS[trade.exit_reason] ?? '—'],
     ['Level', trade.level_price != null || trade.level_note ? `${trade.level_price ?? ''} ${trade.level_note ?? ''}`.trim() : '—'],
     ['Entry mode', { net: 'Net price', legs: 'Leg prices', direct: 'Direct result' }[trade.pnl_mode] ?? '—'],
@@ -54,7 +53,7 @@ export default function SpreadPanel({ trade }) {
                 <div key={i} className="flex flex-wrap gap-x-4 text-gray-300 font-mono">
                   <span>{x.contracts} ×</span>
                   <span>{x.kind ? EXIT_REASONS[x.kind] : x.price?.toFixed(2)}</span>
-                  <span className="text-gray-500">{x.date ?? ''} {x.time ?? ''}</span>
+                  <span className="text-gray-500">{x.date ?? ''}</span>
                 </div>
               ))}
             </div>

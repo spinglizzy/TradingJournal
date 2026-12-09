@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
+import { DatePicker } from '../ui/DatePicker.jsx'
 import TipTapEditor from '../journal/TipTapEditor.jsx'
 import { DD_SECTIONS } from '../../../server/lib/valuationEngine.js'
 import { usToday } from '../../../server/lib/dragonEngine.js'
@@ -27,7 +28,7 @@ function Catalysts({ list, onChange }) {
         const tone = d == null ? '' : d < 0 ? 'opacity-50' : d <= 30 ? 'ring-1 ring-amber-500/40' : ''
         return (
           <div key={i} className={`flex gap-2 items-center rounded-lg ${tone}`}>
-            <input type="date" aria-label={`Catalyst ${i + 1} date`} value={c.date} onChange={(e) => set(i, { date: e.target.value })} className={`${fieldCls} w-40 shrink-0`} />
+            <DatePicker compact clearable ariaLabel={`Catalyst ${i + 1} date`} value={c.date} onChange={(v) => set(i, { date: v })} placeholder="Date" className="w-44 shrink-0" />
             <input aria-label={`Catalyst ${i + 1}`} value={c.text} maxLength={300} placeholder="What happens" onChange={(e) => set(i, { text: e.target.value })} className={`${fieldCls} flex-1 min-w-0`} />
             {d != null && d >= 0 && d <= 30 && <span className="text-[11px] text-amber-400 whitespace-nowrap">{d === 0 ? 'today' : `in ${d}d`}</span>}
             <button aria-label={`Remove catalyst ${i + 1}`} onClick={() => onChange(list.filter((_, j) => j !== i))} className="p-1.5 text-gray-600 hover:text-red-400"><X className="w-4 h-4" /></button>

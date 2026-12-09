@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { CalendarIcon } from 'lucide-react'
+import { CalendarIcon, X } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
 import { Calendar } from './Calendar'
 
@@ -9,10 +9,14 @@ import { Calendar } from './Calendar'
  * than py-2) — without it the picker sits taller than the plain inputs beside it.
  * `ariaLabel` is for the same case: repeated pickers in a row, where the visible
  * column header is the only label and screen readers get nothing.
+ * `clearable` shows a × that sets the value back to '' — only for optional dates.
  */
+
+// Keep the ~300px calendar on screen when the field sits near the right edge (mobile).
+const popLeft = (rect) => Math.max(8, Math.min(rect.left, window.innerWidth - 308)) + window.scrollX
 export function DatePicker({
   value, onChange, placeholder = 'Pick a date', className = '', error,
-  compact = false, ariaLabel,
+  compact = false, ariaLabel, clearable = false,
 }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 0, left: 0 })
@@ -32,7 +36,7 @@ export function DatePicker({
       const rect = buttonRef.current.getBoundingClientRect()
       setPos({
         top: rect.bottom + window.scrollY + 4,
-        left: rect.left + window.scrollX,
+        left: popLeft(rect),
         width: rect.width,
       })
     }
@@ -50,7 +54,7 @@ export function DatePicker({
     function onScroll() {
       if (buttonRef.current) {
         const rect = buttonRef.current.getBoundingClientRect()
-        setPos({ top: rect.bottom + window.scrollY + 4, left: rect.left + window.scrollX })
+        setPos({ top: rect.bottom + window.scrollY + 4, left: popLeft(rect) })
       }
     }
     if (open) {
@@ -70,7 +74,7 @@ export function DatePicker({
     hover:border-gray-600 focus:outline-none focus:border-indigo-500`
 
   return (
-    <div className={className}>
+    <div className={`relative ${className}`}>
       <button
         ref={buttonRef}
         type="button"
@@ -85,6 +89,16 @@ export function DatePicker({
         </span>
         <CalendarIcon className="w-4 h-4 text-gray-500 shrink-0" />
       </button>
+      {clearable && selected && (
+        <button
+          type="button"
+          aria-label="Clear date"
+          onClick={() => onChange('')}
+          className="absolute right-8 top-1/2 -translate-y-1/2 p-0.5 rounded text-gray-500 hover:text-white"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      )}
 
       {open && createPortal(
         <div
