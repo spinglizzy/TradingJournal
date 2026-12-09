@@ -1,3 +1,4 @@
+import ScopeToggle from '../components/ui/ScopeToggle.jsx'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { flushSync } from 'react-dom'
@@ -15,7 +16,7 @@ import LoadingSpinner from '../components/ui/LoadingSpinner.jsx'
 export default function TradeLog() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { selectedAccountId } = useAccount()
+  const { selectedAccountId, scope } = useAccount()
   const [trades, setTrades]                     = useState([])
   const [total, setTotal]                       = useState(0)
   const [strategies, setStrategies]             = useState([])
@@ -59,12 +60,13 @@ export default function TradeLog() {
     const params = {
       ...filters, ...sort, page, limit: LIMIT,
       ...(selectedAccountId ? { account_id: selectedAccountId } : {}),
+      scope,
     }
     tradesApi.list(params)
       .then(res => { if (seq === reqSeq.current) { setTrades(res.data); setTotal(res.total) } })
       .catch(() => { if (seq === reqSeq.current) setError('Failed to load trades. Make sure the server is running.') })
       .finally(() => { if (seq === reqSeq.current) setLoading(false) })
-  }, [filters, sort, page, selectedAccountId])
+  }, [filters, sort, page, selectedAccountId, scope])
 
   useEffect(() => { fetchTrades() }, [fetchTrades])
   useEffect(() => {
@@ -96,12 +98,13 @@ export default function TradeLog() {
 
   return (
     <div data-testid="trade-log-container" className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white">Trade Log</h1>
           <p className="text-sm text-gray-500 mt-1">{total} trades total</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ScopeToggle />
           <button
             data-testid="log-trade-btn"
             onClick={() => flushSync(() => navigate('/trades/new'))}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { tradesApi } from '../../../api/trades.js'
+import { PaperBadge } from '../../ui/ScopeToggle.jsx'
 import { useDashboard } from '../../../contexts/DashboardContext.jsx'
 import { useFlushNavigate } from '../../../hooks/useFlushNavigate.js'
 
@@ -21,10 +22,11 @@ export default function RecentTradesWidget({ config }) {
       ...(apiParams.to   ? { end_date:   apiParams.to   } : {}),
       ...(apiParams.account_id ? { account_id: apiParams.account_id } : {}),
       ...(apiParams.strategy_ids ? { strategy_ids: apiParams.strategy_ids } : {}),
+      ...(apiParams.scope ? { scope: apiParams.scope } : {}),
     })
       .then(d => setTrades(d.data ?? []))
       .finally(() => setLoading(false))
-  }, [apiParams.from, apiParams.to, apiParams.account_id, apiParams.strategy_ids])
+  }, [apiParams.from, apiParams.to, apiParams.account_id, apiParams.strategy_ids, apiParams.scope])
 
   return (
     <div className="flex flex-col h-full">
@@ -64,6 +66,7 @@ export default function RecentTradesWidget({ config }) {
                   <td className="py-2">
                     <span className="text-gray-200 font-medium group-hover:text-indigo-400 transition-colors">
                       {t.ticker}
+                      {t.is_paper && <PaperBadge className="ml-1" />}
                     </span>
                   </td>
                   <td className="py-2">

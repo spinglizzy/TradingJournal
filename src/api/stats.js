@@ -13,4 +13,5 @@ export const statsApi = {
   calendar:    (range = {}) => api.get(`/stats/calendar${qs(range)}`),
   monthly:     (range = {}) => api.get(`/stats/monthly${qs(range)}`),
   streaks:     (range = {}) => api.get(`/stats/streaks${qs(range)}`),
+  spreads:     (range = {}) => api.get(`/stats/spreads${qs(range)}`),
 }

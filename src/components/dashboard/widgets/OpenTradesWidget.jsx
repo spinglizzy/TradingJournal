@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { tradesApi } from '../../../api/trades.js'
+import { PaperBadge } from '../../ui/ScopeToggle.jsx'
 import { useDashboard } from '../../../contexts/DashboardContext.jsx'
 
 export default function OpenTradesWidget({ config }) {
@@ -15,10 +16,11 @@ export default function OpenTradesWidget({ config }) {
       status: 'open', sort_by: 'date', sort_dir: 'desc', limit: 50,
       ...(apiParams.account_id ? { account_id: apiParams.account_id } : {}),
       ...(apiParams.strategy_ids ? { strategy_ids: apiParams.strategy_ids } : {}),
+      ...(apiParams.scope ? { scope: apiParams.scope } : {}),
     })
       .then(d => setTrades(d.data ?? []))
       .finally(() => setLoading(false))
-  }, [apiParams.account_id, apiParams.strategy_ids])
+  }, [apiParams.account_id, apiParams.strategy_ids, apiParams.scope])
 
   return (
     <div className="flex flex-col h-full">
@@ -65,6 +67,7 @@ export default function OpenTradesWidget({ config }) {
                   <td className="py-2">
                     <Link to={`/trades/${t.id}`} className="text-gray-200 font-medium hover:text-indigo-400 transition-colors">
                       {t.ticker}
+                      {t.is_paper && <PaperBadge className="ml-1" />}
                     </Link>
                   </td>
                   <td className="py-2">

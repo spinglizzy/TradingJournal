@@ -3,7 +3,7 @@ import pool from '../db.js'
 import {
   COUNTS_AS_TRADE, COUNT_WINS, COUNT_LOSSES, COUNT_BREAKEVENS, IS_WIN, IS_LOSS, IS_BREAKEVEN,
   GROSS_PROFIT, GROSS_LOSS, winRate, profitFactor, expectancy,
-  activeCycleCount, wheelStrategySelected,
+  activeCycleCount, wheelStrategySelected, SCOPE, cyclesInScope,
 } from '../lib/tradeStats.js'
 
 const router = Router()
@@ -12,7 +12,7 @@ const router = Router()
 // userId is always required for data isolation; account_id, date range and strategy_ids are optional.
 // strategy_ids: comma-separated strategy ids, may include 'null' for unassigned trades;
 // an empty selection (no valid tokens) matches nothing.
-function dateFilter(from, to, account_id, strategy_ids, userId, col='date', startIdx=1) {
+function dateFilter(from, to, account_id, strategy_ids, userId, scope, col='date', startIdx=1) {
   const params = []
   const parts  = []
   let i = startIdx
@@ -26,6 +26,7 @@ function dateFilter(from, to, account_id, strategy_ids, userId, col='date', star
   // stages of that one trade and never count as trades themselves; the runs that
   // are still going are added back from wheel_cycles by activeCycleCount().
   parts.push(COUNTS_AS_TRADE(prefix))
+  parts.push(SCOPE(scope, prefix))
 
   if (account_id) { parts.push(`${prefix}account_id = $${i++}`); params.push(account_id) }
   if (from) { parts.push(`${col} >= $${i++}`); params.push(from) }
@@ -46,7 +47,7 @@ function dateFilter(from, to, account_id, strategy_ids, userId, col='date', star
 router.get('/summary', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId)
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope)
 
     const rowR = await pool.query(`
       SELECT
@@ -70,7 +71,7 @@ router.get('/summary', async (req, res) => {
     // written against them — it has no open row to find.
     const openRuns = await activeCycleCount(pool, {
       userId: req.userId, from, to, accountId: account_id,
-      strategyOk: await wheelStrategySelected(pool, req.userId, strategy_ids),
+      strategyOk: cyclesInScope(req.query.scope) && await wheelStrategySelected(pool, req.userId, strategy_ids),
     })
     row.open_trades  = Number(row.open_trades)  + openRuns
     row.total_trades = Number(row.total_trades) + openRuns
@@ -89,7 +90,7 @@ router.get('/summary', async (req, res) => {
     const avg_loss = Number(row.avg_loss ?? 0)
 
     // startIdx=2 because $1 is the pnl value prepended by the callers below
-    const { clause: bClause, params: bParams } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date', 2)
+    const { clause: bClause, params: bParams } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date', 2)
     const [bestR, worstR] = await Promise.all([
       row.best_pnl  != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE status='closed' AND pnl=$1 ${bClause} LIMIT 1`, [row.best_pnl,  ...bParams]) : Promise.resolve({ rows: [] }),
       row.worst_pnl != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE status='closed' AND pnl=$1 ${bClause} LIMIT 1`, [row.worst_pnl, ...bParams]) : Promise.resolve({ rows: [] }),
@@ -114,7 +115,7 @@ router.get('/summary', async (req, res) => {
 router.get('/equity-curve', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId)
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope)
 
     const r = await pool.query(`
       SELECT date, SUM(pnl) as day_pnl FROM trades
@@ -136,7 +137,7 @@ router.get('/equity-curve', async (req, res) => {
 router.get('/calendar', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId)
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope)
 
     const r = await pool.query(`
       SELECT SUBSTRING(date, 1, 10) AS date, COALESCE(SUM(pnl),0) AS pnl, COUNT(*) AS trades
@@ -153,7 +154,7 @@ router.get('/calendar', async (req, res) => {
 router.get('/monthly', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId)
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope)
 
     const r = await pool.query(`
       SELECT
@@ -176,7 +177,7 @@ router.get('/monthly', async (req, res) => {
 router.get('/streaks', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId)
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope)
 
     const r = await pool.query(`
       SELECT pnl, COALESCE(fees,0) AS fees FROM trades
@@ -196,6 +197,43 @@ router.get('/streaks', async (req, res) => {
       prevWin = isWin
     }
     res.json({ current: currentStreak, longest_win: longestWin, longest_loss: longestLoss })
+  } catch (err) {
+    console.error(err); res.status(500).json({ error: err.message })
+  }
+})
+
+// ── Spread stats ─────────────────────────────────────────────────────────────
+// Credit and debit are never blended: `side` is required. Scope (live/paper/all)
+// comes through dateFilter like every other total.
+router.get('/spreads', async (req, res) => {
+  try {
+    const { from, to, account_id, side } = req.query
+    if (!['credit', 'debit'].includes(side)) return res.status(400).json({ error: 'side must be credit or debit' })
+    const { clause, params } = dateFilter(from, to, account_id, undefined, req.userId, req.query.scope)
+    const sideIdx = params.length + 1
+    const AGG = `
+      COUNT(*)::int AS trades, ${COUNT_WINS()} AS wins, ${COUNT_LOSSES()} AS losses,
+      COALESCE(SUM(pnl), 0) AS pnl, AVG(entry_price) AS avg_price,
+      AVG(max_profit / NULLIF(max_loss, 0)) AS avg_ror, AVG(r_multiple) AS avg_r,
+      AVG(CASE WHEN ${IS_LOSS()} THEN -pnl / NULLIF(max_loss, 0) END) AS avg_loss_of_max`
+    const q = (group) => pool.query(
+      `SELECT ${group ? `${group} AS key,` : ''} ${AGG} FROM trades
+       WHERE instrument_type = 'spread' AND status = 'closed' ${clause} AND spread_side = $${sideIdx}
+       ${group ? `GROUP BY ${group} ORDER BY pnl DESC` : ''}`, [...params, side])
+    const [all, byStructure, byUnderlying, byExit] = await Promise.all([
+      q(null), q('option_type'), q('ticker'), q(`COALESCE(exit_reason, 'none')`),
+    ])
+    const shape = (r) => ({
+      ...r, pnl: Number(r.pnl), avg_price: r.avg_price == null ? null : Number(r.avg_price),
+      avg_ror: r.avg_ror == null ? null : Number(r.avg_ror), avg_r: r.avg_r == null ? null : Number(r.avg_r),
+      avg_loss_of_max: r.avg_loss_of_max == null ? null : Number(r.avg_loss_of_max),
+      win_rate: winRate(r.wins, r.losses),
+    })
+    res.json({
+      side, scope: req.query.scope === 'paper' || req.query.scope === 'all' ? req.query.scope : 'live',
+      summary: shape(all.rows[0]),
+      by_structure: byStructure.rows.map(shape), by_underlying: byUnderlying.rows.map(shape), by_exit: byExit.rows.map(shape),
+    })
   } catch (err) {
     console.error(err); res.status(500).json({ error: err.message })
   }

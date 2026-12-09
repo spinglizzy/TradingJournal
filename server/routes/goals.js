@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import pool from '../db.js'
-import { BOOKED, COUNTS_AS_TRADE, COUNT_WINS, COUNT_LOSSES, winRate, activeCycleCount } from '../lib/tradeStats.js'
+import { BOOKED, COUNTS_AS_TRADE, COUNT_WINS, COUNT_LOSSES, winRate, activeCycleCount , SCOPE } from '../lib/tradeStats.js'
 
 const router = Router()
 
@@ -48,7 +48,7 @@ async function computeCurrentJournalStreak(userId) {
 async function computeCurrentValue(metric, from, to, userId) {
   if (metric === 'pnl') {
     const r = await pool.query(
-      `SELECT COALESCE(SUM(pnl),0) as v FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()}`,
+      `SELECT COALESCE(SUM(pnl),0) as v FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()} AND ${SCOPE()}`,
       [from, to, userId]
     )
     return Number(r.rows[0].v)
@@ -58,7 +58,7 @@ async function computeCurrentValue(metric, from, to, userId) {
     // COUNT(*) instead buries scratches in the denominator and reports a win
     // rate the rest of the app disagrees with.
     const r = await pool.query(
-      `SELECT ${COUNT_WINS()} as wins, ${COUNT_LOSSES()} as losses FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()}`,
+      `SELECT ${COUNT_WINS()} as wins, ${COUNT_LOSSES()} as losses FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()} AND ${SCOPE()}`,
       [from, to, userId]
     )
     const { wins, losses } = r.rows[0]
@@ -68,14 +68,14 @@ async function computeCurrentValue(metric, from, to, userId) {
     // Rows that are trades, plus the wheel runs opened in the window — the legs
     // themselves are stages of a run, not trades to count one by one.
     const r = await pool.query(
-      `SELECT COUNT(*) as v FROM trades WHERE date BETWEEN $1 AND $2 AND user_id=$3 AND ${COUNTS_AS_TRADE()}`,
+      `SELECT COUNT(*) as v FROM trades WHERE date BETWEEN $1 AND $2 AND user_id=$3 AND ${COUNTS_AS_TRADE()} AND ${SCOPE()}`,
       [from, to, userId]
     )
     return Number(r.rows[0].v) + await activeCycleCount(pool, { userId, from, to })
   }
   if (metric === 'discipline_score') {
     const r = await pool.query(
-      `SELECT rules_broken FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${COUNTS_AS_TRADE()}`,
+      `SELECT rules_broken FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${COUNTS_AS_TRADE()} AND ${SCOPE()}`,
       [from, to, userId]
     )
     if (!r.rows.length) return 0
@@ -90,7 +90,7 @@ async function computeCurrentValue(metric, from, to, userId) {
   }
   if (metric === 'max_daily_loss') {
     const r = await pool.query(
-      `SELECT MIN(s) as worst FROM (SELECT SUM(pnl) as s FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()} GROUP BY date) AS sub`,
+      `SELECT MIN(s) as worst FROM (SELECT SUM(pnl) as s FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()} AND ${SCOPE()} GROUP BY date) AS sub`,
       [from, to, userId]
     )
     const worst = r.rows[0].worst
@@ -212,9 +212,9 @@ function currentStreakOf(dateSet) {
 router.get('/streaks', async (req, res) => {
   try {
     const [tradingR, journalR, rulesR] = await Promise.all([
-      pool.query(`SELECT date, SUM(pnl) as daily_pnl FROM trades WHERE status='closed' AND user_id=$1 AND ${BOOKED()} GROUP BY date ORDER BY date`, [req.userId]),
+      pool.query(`SELECT date, SUM(pnl) as daily_pnl FROM trades WHERE status='closed' AND user_id=$1 AND ${BOOKED()} AND ${SCOPE()} GROUP BY date ORDER BY date`, [req.userId]),
       pool.query('SELECT DISTINCT date FROM journal_entries WHERE user_id=$1', [req.userId]),
-      pool.query(`SELECT date, rules_broken FROM trades WHERE status='closed' AND user_id=$1 AND ${COUNTS_AS_TRADE()} ORDER BY date`, [req.userId]),
+      pool.query(`SELECT date, rules_broken FROM trades WHERE status='closed' AND user_id=$1 AND ${COUNTS_AS_TRADE()} AND ${SCOPE()} ORDER BY date`, [req.userId]),
     ])
 
     const journalDays = new Set(journalR.rows.map(r => r.date))
@@ -270,9 +270,9 @@ router.get('/progress', async (req, res) => {
     const from = days[0], to = days[days.length-1]
 
     const [dailyR, journalR, ruleR] = await Promise.all([
-      pool.query(`SELECT date, SUM(pnl) as pnl, COUNT(*) as trades, ${COUNT_WINS()} as wins, ${COUNT_LOSSES()} as losses FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()} GROUP BY date`, [from, to, req.userId]),
+      pool.query(`SELECT date, SUM(pnl) as pnl, COUNT(*) as trades, ${COUNT_WINS()} as wins, ${COUNT_LOSSES()} as losses FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${BOOKED()} AND ${SCOPE()} GROUP BY date`, [from, to, req.userId]),
       pool.query(`SELECT DISTINCT date FROM journal_entries WHERE date BETWEEN $1 AND $2 AND user_id=$3`, [from, to, req.userId]),
-      pool.query(`SELECT date, rules_broken FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${COUNTS_AS_TRADE()}`, [from, to, req.userId]),
+      pool.query(`SELECT date, rules_broken FROM trades WHERE status='closed' AND date BETWEEN $1 AND $2 AND user_id=$3 AND ${COUNTS_AS_TRADE()} AND ${SCOPE()}`, [from, to, req.userId]),
     ])
 
     const dailyStats = {}
@@ -347,12 +347,12 @@ function longestStreak(dateSet) { return longestStreakOf(dateSet).longest }
 
 async function checkAndUpsertAchievements(userId) {
   const [tsR, missedR, strategiesR, tradingR, journalR, rulesR] = await Promise.all([
-    pool.query(`SELECT COUNT(*) as total, ${COUNT_WINS()} as wins, ${COUNT_LOSSES()} as losses, COALESCE(SUM(pnl),0) as pnl FROM trades WHERE status='closed' AND user_id=$1 AND ${BOOKED()}`, [userId]),
+    pool.query(`SELECT COUNT(*) as total, ${COUNT_WINS()} as wins, ${COUNT_LOSSES()} as losses, COALESCE(SUM(pnl),0) as pnl FROM trades WHERE status='closed' AND user_id=$1 AND ${BOOKED()} AND ${SCOPE()}`, [userId]),
     pool.query(`SELECT COUNT(*) as cnt FROM missed_trades WHERE user_id=$1`, [userId]),
-    pool.query(`SELECT COUNT(DISTINCT strategy_id) as cnt FROM trades WHERE strategy_id IS NOT NULL AND user_id=$1`, [userId]),
-    pool.query(`SELECT date, SUM(pnl) as daily_pnl FROM trades WHERE status='closed' AND user_id=$1 AND ${BOOKED()} GROUP BY date ORDER BY date`, [userId]),
+    pool.query(`SELECT COUNT(DISTINCT strategy_id) as cnt FROM trades WHERE strategy_id IS NOT NULL AND user_id=$1 AND ${SCOPE()}`, [userId]),
+    pool.query(`SELECT date, SUM(pnl) as daily_pnl FROM trades WHERE status='closed' AND user_id=$1 AND ${BOOKED()} AND ${SCOPE()} GROUP BY date ORDER BY date`, [userId]),
     pool.query('SELECT DISTINCT date FROM journal_entries WHERE user_id=$1', [userId]),
-    pool.query(`SELECT date, rules_broken FROM trades WHERE status='closed' AND user_id=$1 AND ${COUNTS_AS_TRADE()} ORDER BY date`, [userId]),
+    pool.query(`SELECT date, rules_broken FROM trades WHERE status='closed' AND user_id=$1 AND ${COUNTS_AS_TRADE()} AND ${SCOPE()} ORDER BY date`, [userId]),
   ])
 
   const ts         = tsR.rows[0]

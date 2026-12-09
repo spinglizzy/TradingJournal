@@ -18,6 +18,7 @@ export const tradesApi = {
   journal:      (id)          => api.get(`/trades/${id}/journal`),
   neighbors:    (id)          => api.get(`/trades/${id}/neighbors`),
   executions:   (id)          => api.get(`/trades/${id}/executions`),
+  chain:        (id)          => api.get(`/trades/${id}/chain`),
   addExecution: (id, body)    => api.post(`/trades/${id}/executions`, body),
   delExecution: (id, execId)  => api.delete(`/trades/${id}/executions/${execId}`),
 }

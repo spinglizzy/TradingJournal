@@ -173,3 +173,15 @@ export function expectancy(winRatePct, avgWin, avgLoss) {
   const wr = (Number(winRatePct) || 0) / 100
   return wr * (Number(avgWin) || 0) + (1 - wr) * (Number(avgLoss) || 0)
 }
+
+/**
+ * Live / paper / all — the one filter that keeps paper trades out of live numbers.
+ * Anything that is not exactly 'paper' or 'all' is LIVE, so a query that forgets
+ * to pass a scope can only ever under-show paper, never leak it into live totals.
+ * stats-tests.mjs fails the build if a stats query on `trades` leaves it out.
+ */
+export const SCOPE = (scope, p = '') =>
+  scope === 'paper' ? `${p}is_paper` : scope === 'all' ? 'TRUE' : `NOT ${p}is_paper`
+
+/** Wheel runs are live-only, so open runs count in every scope except paper. */
+export const cyclesInScope = (scope) => scope !== 'paper'

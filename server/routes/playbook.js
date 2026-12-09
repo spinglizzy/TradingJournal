@@ -4,7 +4,7 @@ import {
   BOOKED, COUNTS_AS_TRADE, IS_WIN, IS_LOSS, IS_BREAKEVEN, COUNT_WINS, COUNT_LOSSES, COUNT_BREAKEVENS,
   activeCycleCount, wheelStrategyId,
   GROSS_PROFIT, GROSS_LOSS, PROFIT_FACTOR, winRate, profitFactor, expectancy,
-} from '../lib/tradeStats.js'
+SCOPE, } from '../lib/tradeStats.js'
 
 const router = Router()
 
@@ -29,12 +29,12 @@ async function getStats(strategyId, userId) {
              AVG(CASE WHEN status='closed' THEN r_multiple END) AS avg_r,
              MAX(CASE WHEN status='closed' THEN pnl END) AS best_pnl,
              MIN(CASE WHEN status='closed' THEN pnl END) AS worst_pnl
-      FROM trades WHERE strategy_id=$1 AND user_id=$2 AND ${COUNTS_AS_TRADE()}
+      FROM trades WHERE strategy_id=$1 AND user_id=$2 AND ${COUNTS_AS_TRADE()} AND ${SCOPE()}
     `, [strategyId, userId]),
     pool.query(`
       SELECT ${GROSS_PROFIT()} AS gross_profit,
              ${GROSS_LOSS()}   AS gross_loss
-      FROM trades WHERE status='closed' AND strategy_id=$1 AND user_id=$2 AND ${BOOKED()}
+      FROM trades WHERE status='closed' AND strategy_id=$1 AND user_id=$2 AND ${BOOKED()} AND ${SCOPE()}
     `, [strategyId, userId]),
   ])
   const row   = rowR.rows[0]
@@ -62,7 +62,7 @@ async function getStats(strategyId, userId) {
 async function getEquity(strategyId, userId) {
   const r = await pool.query(`
     SELECT date, SUM(pnl) AS day_pnl FROM trades
-    WHERE strategy_id=$1 AND status='closed' AND pnl IS NOT NULL AND user_id=$2
+    WHERE strategy_id=$1 AND status='closed' AND pnl IS NOT NULL AND user_id=$2 AND ${SCOPE()}
     GROUP BY date ORDER BY date ASC
   `, [strategyId, userId])
   let cum=0
@@ -97,14 +97,14 @@ router.get('/setups/:id', async (req, res) => {
                COUNT(*) AS trades, COALESCE(SUM(pnl),0) AS total_pnl,
                ${COUNT_WINS()} AS wins, ${COUNT_LOSSES()} AS losses,
                ${COUNT_BREAKEVENS()} AS breakevens, AVG(pnl) AS avg_pnl
-        FROM trades WHERE strategy_id=$1 AND status='closed' AND pnl IS NOT NULL AND user_id=$2
+        FROM trades WHERE strategy_id=$1 AND status='closed' AND pnl IS NOT NULL AND user_id=$2 AND ${SCOPE()}
         GROUP BY wd ORDER BY wd
       `, [setup.id, req.userId]),
       pool.query(`
         SELECT ticker, COUNT(*) AS trades, COALESCE(SUM(pnl),0) AS total_pnl,
                ${COUNT_WINS()} AS wins, ${COUNT_LOSSES()} AS losses,
                ${COUNT_BREAKEVENS()} AS breakevens, AVG(r_multiple) AS avg_r
-        FROM trades WHERE strategy_id=$1 AND status='closed' AND user_id=$2 AND ${BOOKED()}
+        FROM trades WHERE strategy_id=$1 AND status='closed' AND user_id=$2 AND ${BOOKED()} AND ${SCOPE()}
         GROUP BY ticker ORDER BY total_pnl DESC LIMIT 10
       `, [setup.id, req.userId]),
     ])
@@ -113,8 +113,8 @@ router.get('/setups/:id', async (req, res) => {
     const byWeekday = wdR.rows.map(r => ({ ...r, wd:Number(r.wd), day:DAYS[Number(r.wd)] }))
 
     const [bestR, worstR] = await Promise.all([
-      stats.best_pnl  != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE strategy_id=$1 AND pnl=$2 AND user_id=$3 LIMIT 1`, [setup.id, stats.best_pnl, req.userId])  : Promise.resolve({rows:[]}),
-      stats.worst_pnl != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE strategy_id=$1 AND pnl=$2 AND user_id=$3 LIMIT 1`, [setup.id, stats.worst_pnl, req.userId]) : Promise.resolve({rows:[]}),
+      stats.best_pnl  != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE strategy_id=$1 AND pnl=$2 AND user_id=$3 AND ${SCOPE()} LIMIT 1`, [setup.id, stats.best_pnl, req.userId])  : Promise.resolve({rows:[]}),
+      stats.worst_pnl != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE strategy_id=$1 AND pnl=$2 AND user_id=$3 AND ${SCOPE()} LIMIT 1`, [setup.id, stats.worst_pnl, req.userId]) : Promise.resolve({rows:[]}),
     ])
 
     res.json({
@@ -135,7 +135,7 @@ router.get('/setups/:id/trades', async (req, res) => {
     const r = await pool.query(`
       SELECT t.*, s.name AS strategy_name FROM trades t
       LEFT JOIN strategies s ON t.strategy_id=s.id AND s.user_id=t.user_id
-      WHERE t.strategy_id=$1 AND t.user_id=$2 ORDER BY t.date DESC LIMIT 200
+      WHERE t.strategy_id=$1 AND t.user_id=$2 AND ${SCOPE(undefined, 't.')} ORDER BY t.date DESC LIMIT 200
     `, [req.params.id, req.userId])
     res.json(r.rows)
   } catch (err) {

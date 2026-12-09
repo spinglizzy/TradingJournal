@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import pool from '../db.js'
 import { evaluateGate } from '../lib/gateVerdict.js'
-import { BOOKED, IS_WIN, IS_LOSS, IS_BREAKEVEN } from '../lib/tradeStats.js'
+import { BOOKED, IS_WIN, IS_LOSS, IS_BREAKEVEN, SCOPE } from '../lib/tradeStats.js'
 
 const router = Router()
 
@@ -292,7 +292,7 @@ router.get('/review', async (req, res) => {
                COUNT(*) FILTER (WHERE ${IS_LOSS('t.')})::int        AS losses,
                COUNT(*) FILTER (WHERE ${IS_BREAKEVEN('t.')})::int   AS breakevens
         FROM gate_checks g
-        JOIN trades t ON t.id = g.linked_trade_id AND t.status = 'closed' AND ${BOOKED('t.')}
+        JOIN trades t ON t.id = g.linked_trade_id AND t.status = 'closed' AND ${BOOKED('t.')} AND ${SCOPE(undefined, 't.')}
         WHERE ${where}
         GROUP BY 1
       `, p),
@@ -303,6 +303,7 @@ router.get('/review', async (req, res) => {
         FROM trades t
         WHERE t.user_id = $1
           AND t.strategy_tag IS DISTINCT FROM 'wheel'
+          AND ${SCOPE(undefined, 't.')}
           ${from ? `AND t.date >= $2` : ''} ${to ? `AND t.date <= $${from ? 3 : 2}` : ''}
           AND NOT EXISTS (SELECT 1 FROM gate_checks g WHERE g.linked_trade_id = t.id)
       `, [req.userId, ...(from ? [from] : []), ...(to ? [to] : [])]),

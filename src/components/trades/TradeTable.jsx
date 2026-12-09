@@ -1,7 +1,9 @@
 import { format, parseISO } from 'date-fns'
 import { DirectionBadge, PnlBadge, StatusBadge } from '../ui/Badge.jsx'
 import Badge from '../ui/Badge.jsx'
-import { ChevronUp, ChevronDown, Pencil, Trash2, TriangleAlert } from 'lucide-react'
+import { ChevronUp, ChevronDown, Pencil, Trash2, TriangleAlert, Clock } from 'lucide-react'
+import { PaperBadge } from '../ui/ScopeToggle.jsx'
+import { computeSpread, structureLabel } from '../../../server/lib/spreadEngine.js'
 
 const COLS = [
   { key: 'date',          label: 'Date',      sortable: true },
@@ -67,6 +69,15 @@ export default function TradeTable({ trades, sort, onSort, onEdit, onDelete, onV
                 <td className="px-4 py-3 font-semibold text-white">
                   <span className="inline-flex items-center gap-1.5">
                     {trade.ticker}
+                    {trade.is_paper && <PaperBadge />}
+                    {trade.instrument_type === 'spread' && (
+                      <span className="text-[10px] font-normal text-gray-400 whitespace-nowrap">
+                        {structureLabel(trade.spread_side, trade.option_type)} {trade.strike}/{trade.long_strike}
+                      </span>
+                    )}
+                    {trade.instrument_type === 'spread' && computeSpread(trade).flags?.length > 0 && (
+                      <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="Index spread held past 10:30 NY" />
+                    )}
                     {/* Taken against a NO TRADE verdict from the Pre-Entry Gate. */}
                     {trade.is_rulebreak && (
                       <TriangleAlert

@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import pool from '../db.js'
-import { COUNTS_AS_TRADE } from '../lib/tradeStats.js'
+import { COUNTS_AS_TRADE , SCOPE } from '../lib/tradeStats.js'
 
 const router = Router()
 
@@ -12,8 +12,8 @@ const ACCT_SELECT = `
   SELECT a.*,
     COALESCE(SUM(CASE WHEN at.type='deposit'    THEN at.amount ELSE 0 END),0) AS total_deposits,
     COALESCE(SUM(CASE WHEN at.type='withdrawal' THEN at.amount ELSE 0 END),0) AS total_withdrawals,
-    (SELECT COALESCE(SUM(pnl),0) FROM trades WHERE account_id=a.id AND status='closed' AND user_id=a.user_id) AS realized_pnl,
-    (SELECT COUNT(*)             FROM trades WHERE account_id=a.id AND user_id=a.user_id AND ${COUNTS_AS_TRADE()}) AS trade_count
+    (SELECT COALESCE(SUM(pnl),0) FROM trades WHERE account_id=a.id AND status='closed' AND user_id=a.user_id AND ${SCOPE()}) AS realized_pnl,
+    (SELECT COUNT(*)             FROM trades WHERE account_id=a.id AND user_id=a.user_id AND ${COUNTS_AS_TRADE()} AND ${SCOPE()}) AS trade_count
   FROM accounts a
   LEFT JOIN account_transactions at ON at.account_id=a.id`
 
@@ -171,7 +171,7 @@ router.get('/:id/equity', async (req, res) => {
 
     const [txR, tradeR] = await Promise.all([
       pool.query('SELECT date,type,amount FROM account_transactions WHERE account_id=$1 ORDER BY date ASC', [req.params.id]),
-      pool.query(`SELECT date,SUM(pnl) as day_pnl FROM trades WHERE account_id=$1 AND user_id=$2 AND status='closed' AND pnl IS NOT NULL GROUP BY date ORDER BY date ASC`, [req.params.id, req.userId]),
+      pool.query(`SELECT date,SUM(pnl) as day_pnl FROM trades WHERE account_id=$1 AND user_id=$2 AND ${SCOPE()} AND status='closed' AND pnl IS NOT NULL GROUP BY date ORDER BY date ASC`, [req.params.id, req.userId]),
     ])
 
     const txEvents    = txR.rows

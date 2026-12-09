@@ -18,7 +18,7 @@ import {
   BOOKED, RESULT, IS_WIN, IS_LOSS, IS_BREAKEVEN, IS_LEG, COUNTS_AS_TRADE,
   COUNT_WINS, COUNT_LOSSES, COUNT_BREAKEVENS, GROSS_PROFIT, GROSS_LOSS, PROFIT_FACTOR,
   winRate, profitFactor, expectancy, resultOf, isWin, isLoss, isBreakeven, isDecided,
-  activeCycleCount, wheelStrategySelected,
+  activeCycleCount, wheelStrategySelected, SCOPE,
 } from './server/lib/tradeStats.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -157,6 +157,30 @@ for (const file of readdirSync(ROUTES).filter(f => f.endsWith('.js'))) {
     const hit = src.split('\n').findIndex(l => re.test(l) && !l.trim().startsWith('*') && !l.trim().startsWith('//'))
     ok(`${file} — ${why}`, hit === -1, hit === -1 ? '' : `${file}:${hit + 1}  ${src.split('\n')[hit].trim()}`)
   }
+}
+
+// ── Paper trades never reach live numbers ───────────────────────────────────
+group('every stats query on trades carries the live/paper scope')
+eq('live is the default', SCOPE(), 'NOT is_paper')
+eq('anything unknown is live', SCOPE('bogus', 't.'), 'NOT t.is_paper')
+eq('paper', SCOPE('paper'), 'is_paper')
+eq('all adds no condition', SCOPE('all'), 'TRUE')
+// Each query that reads `trades` in a stats route must spell SCOPE( or use the
+// route's dateFilter clause (which adds it). Lookups by id and vocabulary
+// lists (DISTINCT emotions/mistakes) are not totals and are exempt.
+const STATS_ROUTES = ['stats.js', 'analytics.js', 'goals.js', 'journal.js', 'playbook.js', 'psychology.js', 'accounts.js', 'gate.js']
+for (const file of STATS_ROUTES) {
+  const src = readFileSync(join(ROUTES, file), 'utf8')
+  const misses = []
+  for (const m of src.matchAll(/FROM trades\b/g)) {
+    const end = src.slice(m.index).search(/`\s*[,)]|'\s*,/)
+    const q = src.slice(Math.max(0, m.index - 600), m.index + (end < 0 ? 600 : end))
+    const stmt = q.slice(q.lastIndexOf('`', 600) + 1)   // from the query's opening backtick
+    if (/SCOPE\(|\$\{b?[cC]lause\}/.test(stmt)) continue
+    if (/WHERE (t\.)?id\s*=\s*\$/.test(stmt) || /DISTINCT jsonb_array_elements_text/.test(stmt)) continue
+    misses.push(`${file}:${src.slice(0, m.index).split('\n').length}`)
+  }
+  ok(`${file} — scope on every total`, misses.length === 0, misses.join(', '))
 }
 
 console.log('\n' + '─'.repeat(60))

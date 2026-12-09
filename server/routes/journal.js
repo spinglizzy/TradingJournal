@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import pool from '../db.js'
-import { BOOKED, COUNTS_AS_TRADE, IS_WIN, IS_LOSS, IS_BREAKEVEN, GROSS_PROFIT, GROSS_LOSS, winRate, profitFactor, activeCycleCount } from '../lib/tradeStats.js'
+import { BOOKED, COUNTS_AS_TRADE, IS_WIN, IS_LOSS, IS_BREAKEVEN, GROSS_PROFIT, GROSS_LOSS, winRate, profitFactor, activeCycleCount , SCOPE } from '../lib/tradeStats.js'
 
 const router = Router()
 
@@ -75,16 +75,16 @@ router.get('/weekly-stats', async (req, res) => {
                COUNT(CASE WHEN ${IS_BREAKEVEN()} AND status='closed' THEN 1 END) AS breakevens,
                MAX(CASE WHEN status='closed' THEN pnl END) AS best_pnl,
                MIN(CASE WHEN status='closed' THEN pnl END) AS worst_pnl
-        FROM trades WHERE date>=$1 AND date<=$2 AND user_id=$3 AND ${COUNTS_AS_TRADE()}
+        FROM trades WHERE date>=$1 AND date<=$2 AND user_id=$3 AND ${COUNTS_AS_TRADE()} AND ${SCOPE()}
       `, [from, to, req.userId]),
       pool.query(`
         SELECT ${GROSS_PROFIT()} AS gross_profit,
                ${GROSS_LOSS()}   AS gross_loss
-        FROM trades WHERE status='closed' AND date>=$1 AND date<=$2 AND user_id=$3 AND ${BOOKED()}
+        FROM trades WHERE status='closed' AND date>=$1 AND date<=$2 AND user_id=$3 AND ${BOOKED()} AND ${SCOPE()}
       `, [from, to, req.userId]),
       pool.query(`
         SELECT setup, COUNT(*) AS cnt FROM trades
-        WHERE setup IS NOT NULL AND date>=$1 AND date<=$2 AND user_id=$3
+        WHERE setup IS NOT NULL AND date>=$1 AND date<=$2 AND user_id=$3 AND ${SCOPE()}
         GROUP BY setup ORDER BY cnt DESC LIMIT 1
       `, [from, to, req.userId]),
     ])
@@ -100,8 +100,8 @@ router.get('/weekly-stats', async (req, res) => {
     const profit_factor = profitFactor(gross.gross_profit, gross.gross_loss)
 
     const [bestR, worstR] = await Promise.all([
-      stats.best_pnl  != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE status='closed' AND pnl=$1 AND date>=$2 AND date<=$3 AND user_id=$4 LIMIT 1`, [stats.best_pnl,  from, to, req.userId]) : Promise.resolve({ rows: [] }),
-      stats.worst_pnl != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE status='closed' AND pnl=$1 AND date>=$2 AND date<=$3 AND user_id=$4 LIMIT 1`, [stats.worst_pnl, from, to, req.userId]) : Promise.resolve({ rows: [] }),
+      stats.best_pnl  != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE status='closed' AND pnl=$1 AND date>=$2 AND date<=$3 AND user_id=$4 AND ${SCOPE()} LIMIT 1`, [stats.best_pnl,  from, to, req.userId]) : Promise.resolve({ rows: [] }),
+      stats.worst_pnl != null ? pool.query(`SELECT id,ticker,pnl,date FROM trades WHERE status='closed' AND pnl=$1 AND date>=$2 AND date<=$3 AND user_id=$4 AND ${SCOPE()} LIMIT 1`, [stats.worst_pnl, from, to, req.userId]) : Promise.resolve({ rows: [] }),
     ])
 
     res.json({

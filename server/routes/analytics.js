@@ -1,14 +1,14 @@
 import { Router } from 'express'
 import pool from '../db.js'
 import {
-  BOOKED, COUNT_WINS, COUNT_LOSSES, PROFIT_FACTOR,
+  BOOKED, COUNT_WINS, COUNT_LOSSES, PROFIT_FACTOR, SCOPE,
 } from '../lib/tradeStats.js'
 
 const router = Router()
 
 // strategy_ids: comma-separated strategy ids, may include 'null' for unassigned trades;
 // an empty selection (no valid tokens) matches nothing.
-function dateFilter(from, to, account_id, strategy_ids, userId, col='t.date', startIdx=1) {
+function dateFilter(from, to, account_id, strategy_ids, userId, scope, col='t.date', startIdx=1) {
   const params = []
   const parts  = []
   let i = startIdx
@@ -19,6 +19,7 @@ function dateFilter(from, to, account_id, strategy_ids, userId, col='t.date', st
   // A wheel play books ONE result, on the summary row its cycle gets when the
   // run goes flat — see syncCycleSummary in server/routes/wheel.js.
   parts.push(BOOKED(prefix))
+  parts.push(SCOPE(scope, prefix))
   if (from) { parts.push(`${col} >= $${i++}`); params.push(from) }
   if (to)   { parts.push(`${col} <= $${i++}`); params.push(to)   }
   if (strategy_ids !== undefined && strategy_ids !== '') {
@@ -37,7 +38,7 @@ function dateFilter(from, to, account_id, strategy_ids, userId, col='t.date', st
 router.get('/by-weekday', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT
@@ -63,7 +64,7 @@ router.get('/by-weekday', async (req, res) => {
 router.get('/by-hour', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT
@@ -88,7 +89,7 @@ router.get('/by-hour', async (req, res) => {
 router.get('/by-strategy', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 't.date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 't.date')
 
     const r = await pool.query(`
       SELECT
@@ -114,7 +115,7 @@ router.get('/by-strategy', async (req, res) => {
 router.get('/by-setup', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT
@@ -139,7 +140,7 @@ router.get('/by-setup', async (req, res) => {
 router.get('/by-ticker', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT
@@ -164,7 +165,7 @@ router.get('/by-ticker', async (req, res) => {
 router.get('/by-tag', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 't.date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 't.date')
 
     const r = await pool.query(`
       SELECT
@@ -193,7 +194,7 @@ router.get('/by-tag', async (req, res) => {
 router.get('/by-smt', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT
@@ -223,7 +224,7 @@ router.get('/by-smt', async (req, res) => {
 router.get('/rr-dist', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT r_multiple FROM trades
@@ -240,7 +241,7 @@ router.get('/rr-dist', async (req, res) => {
 router.get('/pnl-dist', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT pnl FROM trades
@@ -257,7 +258,7 @@ router.get('/pnl-dist', async (req, res) => {
 router.get('/drawdown', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT date, SUM(pnl) as day_pnl FROM trades
@@ -281,7 +282,7 @@ router.get('/drawdown', async (req, res) => {
 router.get('/hold-time', async (req, res) => {
   try {
     const { from, to, account_id, strategy_ids } = req.query
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 'date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 'date')
 
     const r = await pool.query(`
       SELECT
@@ -368,7 +369,7 @@ router.get('/custom', async (req, res) => {
 
     const xDef  = X_FIELDS[x_field]
     const yExpr = Y_METRICS[y_metric]
-    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, 't.date')
+    const { clause, params } = dateFilter(from, to, account_id, strategy_ids, req.userId, req.query.scope, 't.date')
 
     const orderExpr = xDef.orderBy.includes('value') ? yExpr : xDef.orderBy
     const orderDir  = xDef.orderBy.includes('DESC') ? 'DESC' : ''

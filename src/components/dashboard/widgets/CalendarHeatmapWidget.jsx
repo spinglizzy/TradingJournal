@@ -26,10 +26,11 @@ export default function CalendarHeatmapWidget({ config }) {
       from, to,
       ...(apiParams.account_id ? { account_id: apiParams.account_id } : {}),
       ...(apiParams.strategy_ids ? { strategy_ids: apiParams.strategy_ids } : {}),
+      ...(apiParams.scope ? { scope: apiParams.scope } : {}),
     })
       .then(d => setAllData(d))
       .finally(() => setLoading(false))
-  }, [apiParams.from, apiParams.to, apiParams.account_id, apiParams.strategy_ids])
+  }, [apiParams.from, apiParams.to, apiParams.account_id, apiParams.strategy_ids, apiParams.scope])
 
   // Filter data to current view month
   const dataMap = useMemo(() => {

@@ -12,6 +12,8 @@ import BySetupTab       from '../components/analytics/BySetupTab.jsx'
 import ByInstrumentTab  from '../components/analytics/ByInstrumentTab.jsx'
 import ByTagsTab        from '../components/analytics/ByTagsTab.jsx'
 import CustomReportTab  from '../components/analytics/CustomReportTab.jsx'
+import SpreadsTab       from '../components/analytics/SpreadsTab.jsx'
+import ScopeToggle      from '../components/ui/ScopeToggle.jsx'
 
 // ── Tab definitions ────────────────────────────────────────────────────────────
 const TABS = [
@@ -21,6 +23,7 @@ const TABS = [
   { id: 'instrument',  label: 'By Instrument',Icon: CandlestickChart },
   { id: 'tags',        label: 'By Tags',      Icon: Tag },
   { id: 'custom',      label: 'Custom Report',Icon: Sliders },
+  { id: 'spreads',     label: 'Spreads',      Icon: Layers },
 ]
 
 // ── Preset storage for comparison mode ────────────────────────────────────────
@@ -226,7 +229,7 @@ function ComparisonPanel({ onClose }) {
 
 // ── Main Analytics page ────────────────────────────────────────────────────────
 export default function Analytics() {
-  const { selectedAccountId } = useAccount()
+  const { selectedAccountId, scope } = useAccount()
   const [activeTab,   setActiveTab]   = useState('overview')
   const [dateRange,   setDateRange]   = useState({ from: null, to: null })
   const [comparing,   setComparing]   = useState(false)
@@ -235,7 +238,8 @@ export default function Analytics() {
   const apiParams = useMemo(() => ({
     ...dateRange,
     ...(selectedAccountId != null ? { account_id: selectedAccountId } : {}),
-  }), [dateRange, selectedAccountId])
+    ...(scope !== 'live' ? { scope } : {}),
+  }), [dateRange, selectedAccountId, scope])
 
   return (
     <div className="space-y-6">
@@ -245,7 +249,8 @@ export default function Analytics() {
           <h1 className="text-2xl font-bold text-white">Analytics</h1>
           <p className="text-sm text-gray-500 mt-1">Deep dive into your trading performance</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <ScopeToggle />
           <LocalDateFilter value={dateRange} onChange={setDateRange} />
           <button
             onClick={() => setComparing(v => !v)}
@@ -291,6 +296,7 @@ export default function Analytics() {
         {activeTab === 'instrument' && <ByInstrumentTab  dateRange={apiParams} />}
         {activeTab === 'tags'       && <ByTagsTab        dateRange={apiParams} />}
         {activeTab === 'custom'     && <CustomReportTab  dateRange={apiParams} />}
+        {activeTab === 'spreads'    && <SpreadsTab       dateRange={apiParams} />}
       </div>
     </div>
   )

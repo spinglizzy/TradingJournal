@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import pool from '../db.js'
-import { isLoss, isWin, winRate } from '../lib/tradeStats.js'
+import { isLoss, isWin, winRate, SCOPE } from '../lib/tradeStats.js'
 
 const router = Router()
 
@@ -9,6 +9,7 @@ function dateFilter(from, to, userId, col='date', startIdx=1) {
   const parts  = []
   let i = startIdx
   parts.push(`user_id = $${i++}`); params.push(userId)
+  parts.push(SCOPE())
   if (from) { parts.push(`${col} >= $${i++}`); params.push(from) }
   if (to)   { parts.push(`${col} <= $${i++}`); params.push(to)   }
   return { clause: parts.length ? `AND ${parts.join(' AND ')}` : '', params }

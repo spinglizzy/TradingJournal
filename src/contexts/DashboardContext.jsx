@@ -42,7 +42,7 @@ function loadStrategyFilter() {
 }
 
 export function DashboardProvider({ children }) {
-  const { selectedAccountId } = useAccount()
+  const { selectedAccountId, scope } = useAccount()
   const [dateRange, setDateRangeState] = useState({ from: null, to: null })
   const [strategyFilter, setStrategyFilterState] = useState(loadStrategyFilter)
 
@@ -66,7 +66,8 @@ export function DashboardProvider({ children }) {
     ...(strategyFilter != null && strategyFilter.length
       ? { strategy_ids: strategyFilter.join(',') }
       : {}),
-  }), [dateRange, selectedAccountId, strategyFilter])
+    ...(scope !== 'live' ? { scope } : {}),
+  }), [dateRange, selectedAccountId, strategyFilter, scope])
 
   // Five summary widgets render off the same /stats/summary payload, and each one
   // used to fire its own identical request on mount. This dedupes them onto one
@@ -76,7 +77,7 @@ export function DashboardProvider({ children }) {
   const summaryCache = useRef(new Map())
 
   const fetchSummary = useCallback((params) => {
-    const key = [params.from, params.to, params.account_id, params.strategy_ids].join('|')
+    const key = [params.from, params.to, params.account_id, params.strategy_ids, params.scope].join('|')
     const hit = summaryCache.current.get(key)
     if (hit) return hit
 
@@ -113,7 +114,7 @@ export function useSummary() {
       .catch(e => { if (live) setError(e) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [fetchSummary, apiParams.from, apiParams.to, apiParams.account_id, apiParams.strategy_ids])
+  }, [fetchSummary, apiParams.from, apiParams.to, apiParams.account_id, apiParams.strategy_ids, apiParams.scope])
 
   return { data, loading, error }
 }

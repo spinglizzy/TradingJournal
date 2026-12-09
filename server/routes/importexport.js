@@ -146,6 +146,8 @@ router.get('/csv', async (req, res) => {
       'strategy_name','account_name','setup','timeframe','confidence',
       'emotions','mistakes','rules_followed','rules_broken',
       'mfe','mae','emotion_intensity','notes','tags',
+      'is_paper','instrument_type','option_type','spread_side','strike','long_strike','expiry','contracts',
+      'entry_time','exit_date','exit_time','exit_reason','max_profit','max_loss','level_price','level_note','rolled_from_id',
     ]
 
     function escCsv(val) {

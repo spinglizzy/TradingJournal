@@ -16,6 +16,10 @@ import Badge from '../components/ui/Badge.jsx'
 import { DatePicker } from '../components/ui/DatePicker.jsx'
 import PositionCalculator from '../components/calculator/PositionCalculator.jsx'
 import GateCheckPicker from '../components/gate/GateCheckPicker.jsx'
+import { Field, inputCls } from '../components/trades/formBits.jsx'
+import SpreadFields from '../components/trades/SpreadFields.jsx'
+import { emptySpread, spreadFromTrade, spreadPayload } from '../lib/spreadForm.js'
+import { computeSpread } from '../../server/lib/spreadEngine.js'
 
 // ── Lightbox ──────────────────────────────────────────────────────────────────
 function Lightbox({ src, onClose }) {
@@ -169,25 +173,6 @@ function ScreenshotPanel({ screenshots, onChange }) {
     </div>
   )
 }
-
-function Field({ label, error, children, optional, headerAction }) {
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-1.5">
-        <label className="flex items-center gap-1 text-xs text-gray-400 font-medium">
-          {label}
-          {optional && <span className="text-gray-600 font-normal">(optional)</span>}
-        </label>
-        {headerAction}
-      </div>
-      {children}
-      {error && <p className="text-xs text-red-400 mt-1">{error}</p>}
-    </div>
-  )
-}
-
-const inputCls = `w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white
-  placeholder-gray-600 focus:outline-none focus:border-indigo-500 transition-colors`
 
 // ── Preset options ────────────────────────────────────────────────────────────
 const EMOTION_PRESETS = ['Calm', 'Confident', 'Fearful', 'Greedy', 'FOMO', 'Anxious', 'Frustrated', 'Excited', 'Overconfident', 'Bored', 'Revenge', 'Patient']
@@ -471,6 +456,12 @@ export default function TradeFormPage() {
 
   const [showCalc, setShowCalc] = useState(false)
 
+  // Spread trades and the paper flag. A paper trade never counts in live numbers.
+  const [tradeType, setTradeType]     = useState('standard')   // 'standard' | 'spread'
+  const [isPaper, setIsPaper]         = useState(false)
+  const [spread, setSpread]           = useState(emptySpread)
+  const [zeroConfirm, setZeroConfirm] = useState(false)
+
   const { register, handleSubmit, watch, setValue, reset, formState: { errors } } = useForm({
     defaultValues: {
       date:        new Date().toISOString().split('T')[0],
@@ -570,6 +561,12 @@ export default function TradeFormPage() {
       setPdArrays(Array.isArray(trade.pd_arrays) ? trade.pd_arrays : [])
       setGateCheckId(trade.gate_check_id ?? null)
       setInitialGateCheckId(trade.gate_check_id ?? null)
+      setIsPaper(trade.is_paper === true)
+      if (trade.instrument_type === 'spread') {
+        setTradeType('spread')
+        setSpread(spreadFromTrade(trade))
+        setZeroConfirm(true)  // already answered when it was saved
+      }
       setLoading(false)
     }).catch(err => {
       if (cancelled) return
@@ -579,13 +576,59 @@ export default function TradeFormPage() {
     return () => { cancelled = true }
   }, [id, isEdit, reset, navigate])
 
+  // "Rolled" exit → the new spread opens here, linked to the one it replaced.
+  useEffect(() => {
+    if (isEdit) return
+    const rollFrom = new URLSearchParams(window.location.search).get('roll_from')
+    if (!rollFrom) return
+    tradesApi.get(rollFrom).then(old => {
+      setTradeType('spread')
+      setIsPaper(old.is_paper === true)
+      setValue('ticker', old.ticker)
+      setValue('strategy_id', old.strategy_id ?? '')
+      if (old.account_id) setSelectedAccountIdForm(old.account_id)
+      setSpread({
+        ...emptySpread(), spread_side: old.spread_side, option_type: old.option_type, contracts: old.contracts ?? '',
+        cash_settled: old.cash_settled, setup: old.setup ?? '', rolled_from_id: old.id,
+      })
+    }).catch(err => setSubmitError(`Could not load the rolled spread: ${err.message}`))
+  }, [isEdit, setValue])
+
   async function onSubmit(data) {
     setSubmitting(true)
     setSubmitError(null)
     let success = false
+    let savedId = null
     try {
       let payload
-      if (entryMode === 'direct_pnl') {
+      if (tradeType === 'spread') {
+        const sp = spreadPayload(spread, { ticker: data.ticker.toUpperCase(), date: data.date })
+        const check = computeSpread(sp)
+        if (check.errors.length) { setSubmitError(check.errors.join('. ')); return }
+        if (check.zero_exit && !zeroConfirm) { setSubmitError('Confirm the exit reason for the close at 0 above'); return }
+        payload = {
+          ...sp,
+          direction:         sp.spread_side === 'credit' ? 'short' : 'long',
+          position_size:     sp.contracts,
+          is_paper:          isPaper,
+          strategy_id:       data.strategy_id || null,
+          timeframe:         data.timeframe || null,
+          notes:             data.notes || null,
+          bias:              data.bias || null,
+          smt_divergence:    data.smt_divergence !== '' ? data.smt_divergence === 'true' : null,
+          screenshot_path:   screenshots.length ? JSON.stringify(screenshots) : null,
+          confluences:       confluences,
+          pd_arrays:         pdArrays,
+          tags:              selectedTags,
+          account_id:        selectedAccountIdForm || null,
+          confidence:        confidence,
+          emotion_intensity: emotionIntensity,
+          emotions:          JSON.stringify(emotions),
+          mistakes:          JSON.stringify(mistakes),
+          rules_followed:    JSON.stringify(rulesFollowed),
+          rules_broken:      JSON.stringify(rulesBroken),
+        }
+      } else if (entryMode === 'direct_pnl') {
         payload = {
           date:              data.date,
           ticker:            data.ticker,
@@ -602,6 +645,8 @@ export default function TradeFormPage() {
           direct_pnl:        Number(data.direct_pnl),
           r_multiple:        data.direct_r_multiple !== '' && data.direct_r_multiple != null ? Number(data.direct_r_multiple) : null,
           entry_mode:        'direct_pnl',
+          is_paper:          isPaper,
+          instrument_type:   'stock',
           bias:              data.bias || null,
           smt_divergence:    data.smt_divergence !== '' ? data.smt_divergence === 'true' : null,
           screenshot_path:   screenshots.length ? JSON.stringify(screenshots) : null,
@@ -627,6 +672,8 @@ export default function TradeFormPage() {
           strategy_id:       data.strategy_id || null,
           entry_mode:        'entry_exit',
           direct_pnl:        null,
+          is_paper:          isPaper,
+          instrument_type:   'stock',
           smt_divergence:    data.smt_divergence !== '' ? data.smt_divergence === 'true' : null,
           screenshot_path:   screenshots.length ? JSON.stringify(screenshots) : null,
           confluences:       confluences,
@@ -644,6 +691,7 @@ export default function TradeFormPage() {
       const saved = isEdit
         ? await tradesApi.update(id, payload)
         : await tradesApi.create(payload)
+      savedId = saved?.id
 
       // Link the gate check only when the selection changed. Failing here must
       // not lose the trade — surface it and let him re-link from the trade page.
@@ -665,7 +713,12 @@ export default function TradeFormPage() {
       setSubmitting(false)
     }
     if (success) {
-      window.location.replace('/trades')
+      // A roll goes straight on to logging the spread it rolled into.
+      if (tradeType === 'spread' && spread.exit_reason === 'rolled' && !isEdit && savedId) {
+        window.location.replace(`/trades/new?roll_from=${savedId}`)
+      } else {
+        window.location.replace('/trades')
+      }
     }
   }
 
@@ -713,10 +766,30 @@ export default function TradeFormPage() {
       <div className="space-y-6">
         {/* Core fields */}
         <div className="bg-gray-900 border border-gray-800 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-gray-300">Trade Details</h2>
-            {/* Entry mode toggle */}
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-gray-300 mr-auto">Trade Details</h2>
+            {/* Paper trades never count in live numbers */}
+            <button
+              type="button"
+              aria-pressed={isPaper}
+              onClick={() => setIsPaper(v => !v)}
+              className={`px-3 py-1 rounded-lg text-xs font-medium border transition-all ${
+                isPaper ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'bg-gray-800 border-gray-700 text-gray-400 hover:text-gray-200'
+              }`}
+            >
+              {isPaper ? 'PAPER' : 'Paper'}
+            </button>
+            {/* Trade type */}
             <div className="flex items-center bg-gray-800 rounded-lg p-0.5 gap-0.5">
+              {[['standard', 'Trade'], ['spread', 'Spread']].map(([v, l]) => (
+                <button key={v} type="button" onClick={() => setTradeType(v)}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${tradeType === v ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            {/* Entry mode toggle */}
+            {tradeType === 'standard' && <div className="flex items-center bg-gray-800 rounded-lg p-0.5 gap-0.5">
               <button
                 type="button"
                 onClick={() => switchEntryMode('entry_exit')}
@@ -739,7 +812,7 @@ export default function TradeFormPage() {
               >
                 Direct P&amp;L
               </button>
-            </div>
+            </div>}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -750,20 +823,24 @@ export default function TradeFormPage() {
                 error={!!errors.date}
               />
             </Field>
-            <Field label="Ticker / Symbol" error={errors.ticker?.message}>
-              <input type="text" placeholder="AAPL" {...register('ticker', { required: 'Required' })}
+            <Field label={tradeType === 'spread' ? 'Underlying' : 'Ticker / Symbol'} error={errors.ticker?.message}>
+              <input type="text" placeholder={tradeType === 'spread' ? 'SPX' : 'AAPL'} list={tradeType === 'spread' ? 'spread-underlyings' : undefined} {...register('ticker', { required: 'Required' })}
                 data-testid="ticker-input"
                 className={`${inputCls} uppercase`} />
             </Field>
           </div>
 
+          <datalist id="spread-underlyings">
+            {['SPX', 'NDX', 'XSP', 'SPY', 'QQQ'].map(t => <option key={t} value={t} />)}
+          </datalist>
+
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Direction" error={errors.direction?.message}>
+            {tradeType === 'standard' && <Field label="Direction" error={errors.direction?.message}>
               <select {...register('direction')} data-testid="direction-select" className={inputCls}>
                 <option value="long">Long</option>
                 <option value="short">Short</option>
               </select>
-            </Field>
+            </Field>}
             <Field label="Strategy" error={errors.strategy_id?.message}>
               <select {...register('strategy_id', { required: 'Required' })} data-testid="strategy-select" className={inputCls}>
                 <option value="">Select...</option>
@@ -775,7 +852,13 @@ export default function TradeFormPage() {
             </Field>
           </div>
 
-          {entryMode === 'entry_exit' ? (
+          {tradeType === 'spread' ? (
+            <SpreadFields
+              value={spread} onChange={(v) => { setSpread(v); if (!computeSpread(spreadPayload(v, { ticker: watch('ticker'), date: watchedDate })).zero_exit) setZeroConfirm(false) }}
+              ticker={watch('ticker')} date={watchedDate}
+              zeroConfirm={zeroConfirm} onZeroConfirm={() => setZeroConfirm(true)}
+            />
+          ) : entryMode === 'entry_exit' ? (
             <>
               <div className="grid grid-cols-3 gap-4">
                 <Field label="Entry Price" error={errors.entry_price?.message}>
@@ -835,7 +918,7 @@ export default function TradeFormPage() {
         </div>
 
         {/* P&L Preview */}
-        {previewPnl && (
+        {previewPnl && tradeType === 'standard' && (
           <div className={`rounded-xl border px-5 py-4 flex items-center gap-6
             ${previewPnl.pnl >= 0 ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-red-500/30 bg-red-500/5'}`}>
             <div>

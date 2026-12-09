@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import pool, { calcPnl } from '../db.js'
+import { SCOPE } from '../lib/tradeStats.js'
+import { computeSpread } from '../lib/spreadEngine.js'
 
 const router = Router()
 
@@ -23,6 +25,7 @@ router.get('/', async (req, res) => {
 
     // Always filter by the authenticated user
     w.push(`t.user_id = $${p.push(req.userId)}`)
+    w.push(SCOPE(req.query.scope, 't.'))
 
     if (account_id)  w.push(`t.account_id = $${p.push(account_id)}`)
     if (start_date)  w.push(`t.date >= $${p.push(start_date)}`)
@@ -138,10 +141,14 @@ router.get('/:id', async (req, res) => {
 // ── Create trade ─────────────────────────────────────────────────────────────
 router.post('/', async (req, res) => {
   try {
-    const { tags = [], ...fields } = req.body
+    const { tags = [], ...body } = req.body
+    const fields = await withSpread(body, req.userId)
+    if (fields.error) return res.status(400).json({ error: fields.error })
 
     let pnl, pnl_percent, r_multiple, status
-    if (fields.entry_mode === 'direct_pnl' && fields.direct_pnl != null) {
+    if (fields.instrument_type === 'spread') {
+      ;({ pnl, pnl_percent, r_multiple, status } = fields)
+    } else if (fields.entry_mode === 'direct_pnl' && fields.direct_pnl != null) {
       pnl = fields.direct_pnl - (fields.fees ?? 0); pnl_percent = null; r_multiple = fields.r_multiple ?? null; status = 'closed'
     } else {
       ;({ pnl, pnl_percent, r_multiple } = calcPnl(
@@ -165,8 +172,10 @@ router.post('/', async (req, res) => {
         position_size, fees, strategy_id, timeframe, notes, screenshot_path, account_id,
         status, pnl, pnl_percent, r_multiple,
         confidence, emotions, mistakes, setup, emotion_intensity, rules_followed, rules_broken,
-        entry_mode, direct_pnl, confluences, pd_arrays, bias, smt_divergence, user_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+        entry_mode, direct_pnl, confluences, pd_arrays, bias, smt_divergence, user_id,
+        ${EXTRA_COLS.join(', ')})
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,
+        ${EXTRA_COLS.map((_, i) => '$' + (32 + i)).join(',')})
       RETURNING id
     `, [
       f.date, f.ticker, f.direction, f.entry_price, f.exit_price, f.stop_loss,
@@ -174,7 +183,7 @@ router.post('/', async (req, res) => {
       f.status, f.pnl, f.pnl_percent, f.r_multiple,
       f.confidence, f.emotions, f.mistakes, f.setup, f.emotion_intensity, f.rules_followed, f.rules_broken,
       f.entry_mode, f.direct_pnl, f.confluences, f.pd_arrays, f.bias || null, f.smt_divergence,
-      req.userId,
+      req.userId, ...extraValues(f),
     ])
 
     const tradeId = result.rows[0].id
@@ -204,10 +213,16 @@ router.put('/:id', async (req, res) => {
     }
 
     const { tags = [], ...fields } = req.body
-    const merged = { ...existingResult.rows[0], ...fields }
+    if (fields.rolled_from_id != null && Number(fields.rolled_from_id) === Number(req.params.id)) {
+      return res.status(400).json({ error: 'A trade cannot be rolled from itself' })
+    }
+    const merged = await withSpread({ ...existingResult.rows[0], ...fields }, req.userId)
+    if (merged.error) return res.status(400).json({ error: merged.error })
 
     let pnl, pnl_percent, r_multiple, status
-    if (merged.entry_mode === 'direct_pnl' && merged.direct_pnl != null) {
+    if (merged.instrument_type === 'spread') {
+      ;({ pnl, pnl_percent, r_multiple, status } = merged)
+    } else if (merged.entry_mode === 'direct_pnl' && merged.direct_pnl != null) {
       pnl = merged.direct_pnl - (merged.fees ?? 0); pnl_percent = null; r_multiple = fields.r_multiple !== undefined ? (fields.r_multiple ?? null) : (merged.r_multiple ?? null); status = 'closed'
     } else {
       ;({ pnl, pnl_percent, r_multiple } = calcPnl(
@@ -226,6 +241,7 @@ router.put('/:id', async (req, res) => {
         r_multiple=$17, confidence=$18, emotions=$19, mistakes=$20, setup=$21,
         emotion_intensity=$22, rules_followed=$23, rules_broken=$24,
         entry_mode=$25, direct_pnl=$26, confluences=$27, pd_arrays=$28, bias=$29, smt_divergence=$30,
+        ${EXTRA_COLS.map((c, i) => `${c}=$${33 + i}`).join(', ')},
         updated_at=${NOW}
       WHERE id=$31 AND user_id=$32
     `, [
@@ -236,7 +252,7 @@ router.put('/:id', async (req, res) => {
       merged.emotion_intensity, merged.rules_followed, merged.rules_broken,
       merged.entry_mode, merged.direct_pnl, merged.confluences ?? [], merged.pd_arrays ?? [],
       merged.bias || null, merged.smt_divergence ?? null,
-      req.params.id, req.userId,
+      req.params.id, req.userId, ...extraValues(merged),
     ])
 
     await syncTags(req.params.id, tags, req.userId)
@@ -337,6 +353,31 @@ router.delete('/:id/executions/:execId', async (req, res) => {
   }
 })
 
+// ── Roll chain: every spread linked by rolled_from_id, root first ──────────────
+router.get('/:id/chain', async (req, res) => {
+  try {
+    const r = await pool.query(`
+      WITH RECURSIVE up AS (
+        SELECT id, rolled_from_id FROM trades WHERE id = $1 AND user_id = $2
+        UNION
+        SELECT t.id, t.rolled_from_id FROM trades t JOIN up ON t.id = up.rolled_from_id WHERE t.user_id = $2
+      ), down AS (
+        SELECT id FROM up WHERE rolled_from_id IS NULL
+        UNION
+        SELECT t.id FROM trades t JOIN down d ON t.rolled_from_id = d.id WHERE t.user_id = $2
+      )
+      SELECT t.id, t.date, t.ticker, t.option_type, t.spread_side, t.strike, t.long_strike, t.expiry,
+             t.contracts, t.status, t.pnl, t.exit_reason, t.is_paper
+      FROM trades t JOIN down d ON d.id = t.id
+      WHERE t.user_id = $2
+      ORDER BY t.date, t.id
+    `, [req.params.id, req.userId])
+    res.json(r.rows)
+  } catch (err) {
+    console.error(err); res.status(500).json({ error: err.message })
+  }
+})
+
 // ── Delete trade ─────────────────────────────────────────────────────────────
 router.delete('/:id', async (req, res) => {
   try {
@@ -358,6 +399,55 @@ router.delete('/:id', async (req, res) => {
 })
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+// Paper flag + spread columns, written by both INSERT and UPDATE.
+const EXTRA_COLS = [
+  'is_paper', 'instrument_type', 'option_type', 'strike', 'long_strike', 'expiry', 'contracts',
+  'spread_side', 'cash_settled', 'entry_time', 'exit_time', 'level_price', 'level_note',
+  'exit_reason', 'pnl_mode', 'entry_legs', 'spread_exits', 'settlement_price',
+  'max_profit', 'max_loss', 'rolled_from_id', 'exit_date',
+]
+const JSON_COLS = new Set(['entry_legs', 'spread_exits'])
+function extraValues(f) {
+  return EXTRA_COLS.map((c) => {
+    if (c === 'is_paper') return f.is_paper === true
+    if (c === 'instrument_type') return f.instrument_type || 'stock'
+    const v = f[c] === '' || f[c] === undefined ? null : f[c]
+    return JSON_COLS.has(c) && v != null ? JSON.stringify(v) : v
+  })
+}
+
+/**
+ * For a spread, re-derive every figure with the shared engine — the client's
+ * numbers are never stored as sent. Non-spread trades pass through with their
+ * spread columns cleared so a stale form can't leave them half-filled.
+ */
+async function withSpread(f, userId) {
+  if (f.rolled_from_id != null && f.rolled_from_id !== '') {
+    const own = await pool.query('SELECT id FROM trades WHERE id = $1 AND user_id = $2', [f.rolled_from_id, userId])
+    if (!own.rows[0]) return { error: 'Rolled-from trade not found' }
+  }
+  if (f.instrument_type !== 'spread') {
+    if (f.strategy_tag === 'wheel') return f
+    return { ...f, long_strike: null, spread_side: null, cash_settled: null, level_price: null, level_note: null,
+      exit_reason: null, pnl_mode: null, entry_legs: null, spread_exits: null, settlement_price: null,
+      max_profit: null, max_loss: null }
+  }
+  const r = computeSpread(f)
+  if (r.errors.length) return { error: r.errors.join('. ') }
+  const direct = (f.pnl_mode || 'net') === 'direct'
+  return {
+    ...f,
+    ticker: String(f.ticker ?? '').toUpperCase(),
+    direction: f.spread_side === 'credit' ? 'short' : 'long',
+    entry_price: r.entry_price, exit_price: r.exit_price, position_size: Number(f.contracts),
+    contracts: Number(f.contracts), stop_loss: null,
+    pnl: r.pnl, pnl_percent: r.pnl_percent ?? null, r_multiple: r.r_multiple ?? null, status: r.status,
+    exit_date: r.exit_date, exit_time: r.exit_time, max_profit: r.max_profit, max_loss: r.max_loss,
+    spread_exits: r.exits, pnl_mode: f.pnl_mode || 'net',
+    entry_mode: direct ? 'direct_pnl' : 'entry_exit', direct_pnl: direct ? Number(f.direct_pnl) : null,
+  }
+}
 async function syncTags(tradeId, tagIds, userId) {
   await pool.query('DELETE FROM trade_tags WHERE trade_id = $1', [tradeId])
   for (const tagId of tagIds) {

@@ -7,6 +7,8 @@ import { tradesApi } from '../api/trades.js'
 import Badge, { DirectionBadge, StatusBadge } from '../components/ui/Badge.jsx'
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import LoadingSpinner from '../components/ui/LoadingSpinner.jsx'
+import { PaperBadge } from '../components/ui/ScopeToggle.jsx'
+import SpreadPanel from '../components/trades/SpreadPanel.jsx'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -554,6 +556,7 @@ export default function TradeDetailPage() {
   if (loading) return <LoadingSpinner className="h-64" />
   if (!trade)  return <div className="text-gray-500 py-16 text-center">Trade not found</div>
 
+  const isSpread = trade.instrument_type === 'spread'
   const holdDays = trade.exit_date
     ? differenceInCalendarDays(parseISO(trade.exit_date), parseISO(trade.date))
     : null
@@ -604,7 +607,10 @@ export default function TradeDetailPage() {
           <div className="space-y-3">
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-3xl font-bold text-white tracking-tight">{trade.ticker}</h1>
-              <DirectionBadge direction={trade.direction} />
+              {trade.instrument_type === 'spread'
+                ? <span className="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-300 border border-gray-700">{trade.option_type === 'call' ? 'Call' : 'Put'} {trade.spread_side} spread</span>
+                : <DirectionBadge direction={trade.direction} />}
+              {trade.is_paper && <PaperBadge />}
               <StatusBadge status={trade.status} />
               {trade.timeframe && (
                 <span className="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 border border-gray-700">{trade.timeframe}</span>
@@ -724,8 +730,8 @@ export default function TradeDetailPage() {
           <MetricItem label="Entry" value={fmtPrice(trade.entry_price)} />
           <MetricItem label="Exit" value={fmtPrice(trade.exit_price)} />
           {trade.stop_loss != null && <MetricItem label="Stop Loss" value={fmtPrice(trade.stop_loss)} valueClass="text-red-400" />}
-          <MetricItem label="Position Size" value={trade.position_size} />
-          <MetricItem label="Position Value" value={`$${positionValue.toFixed(0)}`} />
+          <MetricItem label={isSpread ? 'Contracts' : 'Position Size'} value={trade.position_size} />
+          {!isSpread && <MetricItem label="Position Value" value={`$${positionValue.toFixed(0)}`} />}
           {trade.fees > 0 && <MetricItem label="Fees" value={`$${trade.fees.toFixed(2)}`} valueClass="text-gray-400" />}
           {riskTotal != null && <MetricItem label="Risk ($)" value={`$${riskTotal.toFixed(2)}`} valueClass="text-red-400" />}
           {rrRatio != null && <MetricItem label="R:R Ratio" value={`${rrRatio}:1`} valueClass={trade.pnl >= 0 ? 'text-emerald-400' : 'text-red-400'} />}
@@ -733,8 +739,10 @@ export default function TradeDetailPage() {
         </div>
       </div>
 
+      {isSpread && <SpreadPanel trade={trade} />}
+
       {/* ── Two column layout (entry/exit trades only) ── */}
-      {trade.entry_mode !== 'direct_pnl' && (
+      {trade.entry_mode !== 'direct_pnl' && trade.instrument_type !== 'spread' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
 
           {/* ── Price Visual / Chart ── */}
@@ -749,6 +757,8 @@ export default function TradeDetailPage() {
         </div>
       )}
 
+      {/* Stock/futures maths — meaningless for a spread, whose figures are in SpreadPanel. */}
+      {!isSpread && <>
       {/* ── MFE / MAE ── */}
       <Section title="Excursion Analysis — MFE / MAE">
         <ExcursionBar trade={trade} />
@@ -758,6 +768,7 @@ export default function TradeDetailPage() {
       <Section title="What-If Simulator">
         <WhatIfSimulator trade={trade} />
       </Section>
+      </>}
 
       {/* ── Psychology ── */}
       {(emotions.length > 0 || mistakes.length > 0 || trade.confidence != null) && (

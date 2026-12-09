@@ -8,6 +8,7 @@ export function useAccount() {
 }
 
 const STORAGE_KEY = 'selected_account_id'
+const SCOPE_KEY = 'trade_scope'  // 'live' | 'paper' | 'all' — paper never counts in live numbers
 
 export function AccountProvider({ children }) {
   const [accounts, setAccounts]               = useState([])
@@ -16,6 +17,14 @@ export function AccountProvider({ children }) {
     return stored ? Number(stored) : null  // null = All Accounts
   })
   const [loading, setLoading] = useState(true)
+  const [scope, setScopeState] = useState(() => {
+    const s = localStorage.getItem(SCOPE_KEY)
+    return s === 'paper' || s === 'all' ? s : 'live'
+  })
+  const setScope = useCallback((s) => {
+    setScopeState(s)
+    if (s === 'live') localStorage.removeItem(SCOPE_KEY); else localStorage.setItem(SCOPE_KEY, s)
+  }, [])
 
   const loadAccounts = useCallback(async () => {
     try {
@@ -49,6 +58,8 @@ export function AccountProvider({ children }) {
       selectAccount,
       reloadAccounts: loadAccounts,
       loading,
+      scope,
+      setScope,
     }}>
       {children}
     </AccountContext.Provider>

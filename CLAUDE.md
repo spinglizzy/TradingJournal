@@ -15,6 +15,7 @@ npm run test:dragon    # Dragon cost-basis engine unit tests (no DB)
 npm run test:wheel     # Wheel basis engine + strike calculator unit tests (no DB)
 npm run test:lifecycle # Drives the real wheel router against an in-memory pg shim (no DB)
 npm run test:gate      # Pre-Entry Gate verdict engine unit tests (no DB)
+npm run test:spread    # Spread engine: credit/debit, 3 P&L modes, expiry, partial closes, rolls (no DB)
 npm run test:valuation # Valuations model engine vs the SOFI spreadsheet numbers (no DB)
 npm run test:stats     # Win/loss + win-rate definitions, and the anti-drift grep over server/routes (no DB)
 ```
@@ -95,6 +96,15 @@ The Vite dev server proxies `/api/*` and `/uploads/*` to `http://localhost:3001`
 - "Same session" for linking a trade to a check = the same **NY calendar day**. `gate_checks.session_date` is set server-side in `America/New_York` to line up with `trades.date`; trades carry no entry time, so the day is as fine-grained as the data allows.
 - The gate is **advisory**. It never blocks a save and never demands override text.
 - `gate_checks.zone_label` is dead — a Levels & Zones section fed it and was removed. Retained, not dropped.
+
+### Spreads + paper trades
+- **Spreads** are rows in `trades` with `instrument_type = 'spread'` (`spread_migration.sql`, applied + verified 2026-12-09). `strike` = SHORT strike, `long_strike` the long one; `option_type`, `expiry`, `contracts`, `rolled_from_id` are reused from the wheel columns. `direction` is derived (credit = short, debit = long), `position_size` = contracts, `entry_price` = net credit/debit per spread, `exit_price` = blended net close.
+- `server/lib/spreadEngine.js` is the pure maths, imported by the form (live figures), the Trade Log/detail page (flags) and `routes/trades.js` (`withSpread()` re-derives EVERYTHING on save — client figures are never stored as sent). Same split as `gateVerdict.js`. Risk = max loss (every loss sized as a full loss), so R = P&L ÷ max loss and `pnl_percent` = % of max loss. `spread-tests.mjs` holds the cases.
+- Three P&L modes (`pnl_mode`): net (default), legs (`entry_legs` + per-close leg fills → net = short − long for credit, long − short for debit), direct (`direct_pnl` before fees; entry net still needed for max loss). Partial closes are the `spread_exits` JSONB array, not the `executions` table. An exit with `kind` `expired_worthless` / `expired_itm` is priced by the engine (0 / settlement value capped at width), never by the client. A manual 0 close sets `zero_exit` and the form asks for the exit reason before saving.
+- A "Rolled" exit sends the form to `/trades/new?roll_from=<id>`, which prefills the next spread with `rolled_from_id`; `GET /trades/:id/chain` walks the chain both ways and the detail page shows its combined P&L.
+- Index underlyings (SPX/NDX/XSP/SPY/QQQ) closed after 10:30 NY or on a later day get a "Held past 10:30 NY" flag — never a block. Times are `entry_time`/`exit_time` 'HH:MM' New York text beside `date`/`exit_date`.
+- **Paper trades:** `trades.is_paper` (default false). `SCOPE(scope, prefix)` in `tradeStats.js` is the ONE filter: anything not exactly `'paper'`/`'all'` is LIVE. Both `dateFilter` copies (stats/analytics) take `req.query.scope`; Goals, Accounts (balance), Journal weekly review, Playbook, Psychology and Gate review are always live (`SCOPE()`). Open wheel runs count in every scope except paper (`cyclesInScope`) — wheel trades are live-only. `stats-tests.mjs` fails the build if a query on `trades` in a stats route lacks `SCOPE(` or the route's `${clause}`.
+- The Live/Paper/All view is global state in `AccountContext` (`scope`, localStorage `trade_scope`), shown by `ScopeToggle` on Dashboard, Analytics and Trade Log; `DashboardContext.apiParams` carries it. `PaperBadge` marks paper trades everywhere they're listed. CSV export has `is_paper` + the spread columns. Spread stats: `GET /stats/spreads?side=credit|debit` (side required, never blended), Analytics → Spreads tab.
 
 ### Database
 - Schema lives in `supabase_migration.sql` — run this in the Supabase SQL editor to set up or reset tables
